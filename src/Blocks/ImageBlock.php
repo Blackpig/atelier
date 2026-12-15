@@ -34,6 +34,16 @@ class ImageBlock extends BaseBlock
         return 'atelier.icons.image';
     }
 
+    public static function getPreviewDefaults(): array
+    {
+        return [
+            'alignment' => 'center',
+            'max_width' => 'max-w-4xl',
+            'aspect_ratio' => 'aspect-auto',
+            'lightbox' => true,
+        ];
+    }
+
     public static function getSchema(): array
     {
         return [

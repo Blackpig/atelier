@@ -138,7 +138,7 @@
         return blockType.split('\\').pop().replace('Block', '');
     };
 
-    window.getBlockPreview = function(block, currentLocale = 'en') {
+    window.getBlockPreview = function(block, currentLocale = @js(\BlackpigCreatif\Truchement\Locales::default())) {
         const data = block.data || {};
 
         // Try common field names for preview
@@ -148,10 +148,9 @@
             if (data[field]) {
                 let value = data[field];
 
-                // Handle translatable fields (objects with locale keys like {en: "value", fr: "valeur"})
-                if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
-                    // Try to get value for current locale, fallback to first available
-                    value = value[currentLocale] || Object.values(value)[0];
+                // Localised values are marked: {_t: {en: "value", fr: "valeur"}}
+                if (typeof value === 'object' && value !== null && !Array.isArray(value) && value._t) {
+                    value = value._t[currentLocale] || Object.values(value._t).find(v => typeof v === 'string' && v.trim() !== '');
                 }
 
                 // Handle rich text content (TipTap format)

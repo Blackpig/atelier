@@ -52,6 +52,16 @@ abstract class BaseBlock implements HasCompositeSchema, HasSchemaContribution, H
         return 'atelier::blocks.' . static::getBlockIdentifier();
     }
 
+    /**
+     * Values the admin preview uses for keys a stored block lacks (blocks saved before a field existed).
+     *
+     * @return array<string, mixed>
+     */
+    public static function getPreviewDefaults(): array
+    {
+        return [];
+    }
+
     /** @deprecated Translatable fields are declared with ->localised() in the schema and stored self-describing. Ignored. */
     public static function getTranslatableFields(): array
     {

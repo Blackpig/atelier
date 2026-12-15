@@ -29,6 +29,16 @@ class VideoBlock extends BaseBlock
         return 'atelier.icons.video';
     }
 
+    public static function getPreviewDefaults(): array
+    {
+        return [
+            'aspect_ratio' => 'aspect-video',
+            'max_width' => 'max-w-4xl',
+            'autoplay' => false,
+            'muted' => false,
+        ];
+    }
+
     public static function getSchema(): array
     {
         return [

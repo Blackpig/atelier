@@ -2,7 +2,6 @@
 
 namespace BlackpigCreatif\Atelier\Concerns;
 
-use BlackpigCreatif\Atelier\Support\BlockFieldConfig;
 use BlackpigCreatif\Truchement\Localised;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
@@ -79,20 +78,7 @@ trait HasCallToActions
             ->columnSpanFull()
             ->defaultItems(0);
 
-        $field->localised(except: ['url', 'icon', 'style', 'new_tab']);
-
-        // Apply any field configurations from global registry
-        $fieldConfig = BlockFieldConfig::get(static::class, 'ctas');
-
-        if (! empty($fieldConfig)) {
-            foreach ($fieldConfig as $method => $value) {
-                if (method_exists($field, $method)) {
-                    $field = $field->{$method}($value);
-                }
-            }
-        }
-
-        return $field;
+        return $field->localised(except: ['url', 'icon', 'style', 'new_tab']);
     }
 
     protected static function getRepeaterItemLabel(?array $state): string

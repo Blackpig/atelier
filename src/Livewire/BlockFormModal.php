@@ -2,6 +2,7 @@
 
 namespace BlackpigCreatif\Atelier\Livewire;
 
+use BlackpigCreatif\Atelier\Abstracts\BaseBlock;
 use BlackpigCreatif\Atelier\AtelierPlugin;
 use BlackpigCreatif\Atelier\Plugins\InternalLinkPlugin;
 use BlackpigCreatif\Atelier\Support\BlockFieldConfig;
@@ -14,19 +15,40 @@ use Filament\Forms\Contracts\HasForms;
 use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Component;
 use Filament\Schemas\Schema;
+use Illuminate\Contracts\View\View;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Livewire\Attributes\Locked;
 use Livewire\Component as LivewireComponent;
+use ReflectionProperty;
+use Throwable;
 
+/**
+ * Each BlockManager renders its own modal and hands it, at mount, the block classes it offers
+ * and its per-resource field configurations. Those are locked, so nothing the browser sends
+ * to open() can widen them.
+ */
 class BlockFormModal extends LivewireComponent implements HasActions, HasForms
 {
     use InteractsWithActions;
     use InteractsWithForms;
 
+    #[Locked]
     public ?string $blockType = null;
 
+    #[Locked]
     public ?string $uuid = null;
 
+    #[Locked]
     public ?string $componentStatePath = null;
+
+    /** @var list<string> */
+    #[Locked]
+    public array $blockClasses = [];
+
+    /** @var array<string, array<string, array<string, mixed>>> block class => field => [method => value] */
+    #[Locked]
+    public array $fieldConfigurations = [];
 
     public bool $isOpen = false;
 
@@ -36,15 +58,21 @@ class BlockFormModal extends LivewireComponent implements HasActions, HasForms
 
     public array $blockData = [];
 
-    public array $fieldConfigurations = [];
+    /**
+     * @param  list<string>  $blockClasses
+     * @param  array<string, array<string, array<string, mixed>>>  $fieldConfigurations
+     */
+    public function mount(?string $componentStatePath = null, array $blockClasses = [], array $fieldConfigurations = []): void
+    {
+        $this->componentStatePath = $componentStatePath;
+        $this->blockClasses = array_values(array_filter($blockClasses, is_string(...)));
+        $this->fieldConfigurations = array_map(
+            fn (mixed $fields): array => is_array($fields) ? BlockFieldConfig::sanitise($fields) : [],
+            array_filter($fieldConfigurations, fn (mixed $fields, mixed $class): bool => is_string($class), ARRAY_FILTER_USE_BOTH),
+        );
+    }
 
-    protected $listeners = [
-        'openBlockFormModal' => 'open',
-        'open-block-form-modal' => 'open',
-        'openBlockPreview' => 'openPreview',
-    ];
-
-    public function getListeners()
+    public function getListeners(): array
     {
         return [
             'openBlockFormModal' => 'open',
@@ -53,335 +81,174 @@ class BlockFormModal extends LivewireComponent implements HasActions, HasForms
         ];
     }
 
-    public function mount(): void
-    {
-        // Don't initialize form until modal is opened
-        // Form will be filled when open() is called
-    }
-
     public function getModalWidth(): string
     {
         return config('atelier.modal.width', '5xl');
     }
 
+    public function isAllowedBlockType(mixed $blockType): bool
+    {
+        return is_string($blockType)
+            && in_array($blockType, $this->blockClasses, true)
+            && class_exists($blockType)
+            && is_subclass_of($blockType, BaseBlock::class);
+    }
+
     public function form(Schema $schema): Schema
     {
-        if (! $this->blockType || ! class_exists($this->blockType)) {
-            return $schema->schema([]);
+        if (! $this->isAllowedBlockType($this->blockType)) {
+            return $schema->components([]);
         }
 
-        // STEP 1: Get base schema from block class
         $schemaComponents = $this->blockType::getSchema();
 
-        // STEP 2: Apply global schema modifiers (from service provider)
         foreach (BlockFieldConfig::getSchemaModifiers($this->blockType) as $modifier) {
             $schemaComponents = $modifier($schemaComponents);
         }
 
-        // STEP 3: Apply per-resource schema modifier (if exists)
-        if ($resourceModifier = $this->getResourceSchemaModifier()) {
-            $schemaComponents = $resourceModifier($schemaComponents);
-        }
-
-        // STEP 4: Register global field configurations as temporary
-        $this->registerGlobalConfigurationsForBlock($this->blockType);
-
-        // STEP 5: Register per-resource field configurations as temporary (overrides global)
-        if (! empty($this->fieldConfigurations)) {
-            foreach ($this->fieldConfigurations as $key => $config) {
-                // Skip schema modifiers
-                if (str_contains($key, '::__schema_modifier__')) {
-                    continue;
-                }
-
-                // Handle both formats:
-                // 1. Flat format from PHP: 'BlockClass::fieldName' => config
-                // 2. Nested format from JavaScript: 'fieldName' => config
-                if (str_contains($key, '::')) {
-                    [, $fieldName] = explode('::', $key, 2);
-                } else {
-                    // Already in nested format (just field name)
-                    $fieldName = $key;
-                }
-
-                BlockFieldConfig::registerTemporary(
-                    $this->blockType,
-                    $fieldName,
-                    $config
-                );
-            }
-        }
-
-        // STEP 6: Apply field configurations to schema components
-        // Merge global configs with per-resource configs (per-resource overrides global)
-        $globalConfigs = BlockFieldConfig::getAllForBlock($this->blockType);
-        $resourceConfigs = array_filter(
-            $this->fieldConfigurations,
-            fn ($key) => ! str_contains($key, '::__schema_modifier__'),
-            ARRAY_FILTER_USE_KEY
+        // Per-resource configuration overrides the global BlockConfigurator configuration field by field.
+        $configurations = array_merge(
+            BlockFieldConfig::getAllForBlock($this->blockType),
+            BlockFieldConfig::sanitise($this->fieldConfigurations[$this->blockType] ?? []),
         );
 
-        // Convert resource configs to field-name-keyed array
-        // Handle both flat format ('BlockClass::fieldName') and nested format ('fieldName')
-        $resourceConfigsFormatted = [];
-        foreach ($resourceConfigs as $key => $config) {
-            if (str_contains($key, '::')) {
-                [, $fieldName] = explode('::', $key, 2);
-                $resourceConfigsFormatted[$fieldName] = $config;
-            } else {
-                // Already in nested format (just field name)
-                $resourceConfigsFormatted[$key] = $config;
-            }
+        if ($configurations !== []) {
+            $this->applyConfigurationsToComponents($schemaComponents, $configurations);
         }
 
-        $allConfigs = array_merge($globalConfigs, $resourceConfigsFormatted);
-
-        if (! empty($allConfigs)) {
-            $schemaComponents = $this->applyConfigurationsToComponents($schemaComponents, $allConfigs);
-        }
-
-        // STEP 7: Clear temporary configurations after schema is built
-        BlockFieldConfig::clearTemporary();
-
-        // STEP 8: Attach InternalLinkPlugin to RichEditors if configured
-        $internalLinksCallback = $this->getInternalLinksCallback();
-        if ($internalLinksCallback) {
+        if ($internalLinksCallback = $this->getInternalLinksCallback()) {
             $this->attachInternalLinksToRichEditors($schemaComponents, $internalLinksCallback);
         }
 
         return $schema
-            ->schema($schemaComponents)
+            ->components($schemaComponents)
             ->statePath('blockData');
     }
 
     /**
-     * Get per-resource schema modifier for current block
+     * @param  array<int, mixed>  $components
+     * @param  array<string, array<string, mixed>>  $configurations
      */
-    protected function getResourceSchemaModifier(): ?Closure
-    {
-        $key = $this->blockType . '::__schema_modifier__';
-
-        if (isset($this->fieldConfigurations[$key]) && $this->fieldConfigurations[$key] instanceof Closure) {
-            return $this->fieldConfigurations[$key];
-        }
-
-        return null;
-    }
-
-    /**
-     * Register all global configurations for a specific block type as temporary
-     * This makes global configs available during schema building
-     * Per-resource configs will override these when registered afterwards
-     */
-    protected function registerGlobalConfigurationsForBlock(string $blockType): void
-    {
-        // Get all global configurations for this block type
-        $globalConfigs = BlockFieldConfig::getAllForBlock($blockType);
-
-        // Register each global config as temporary
-        // Per-resource configs will override these when registered afterwards
-        foreach ($globalConfigs as $fieldName => $config) {
-            BlockFieldConfig::registerTemporary(
-                $blockType,
-                $fieldName,
-                $config
-            );
-        }
-    }
-
-    /**
-     * Recursively apply configurations to components by field name
-     * This scans the entire component tree BEFORE they're added to containers
-     */
-    protected function applyConfigurationsToComponents(array $components, array $configurations, int $depth = 0): array
+    protected function applyConfigurationsToComponents(array $components, array $configurations): void
     {
         foreach ($components as $component) {
-            if (! ($component instanceof Component)) {
+            if (! $component instanceof Component) {
                 continue;
             }
 
-            // Check if this component has a name that matches a configuration
-            if (method_exists($component, 'getName')) {
-                $componentName = $component->getName();
+            $name = method_exists($component, 'getName') ? $component->getName() : null;
 
-                if ($componentName && isset($configurations[$componentName]) && is_array($configurations[$componentName])) {
-                    // Apply each configuration method
-                    foreach ($configurations[$componentName] as $method => $value) {
-                        if (method_exists($component, $method)) {
-                            $component->{$method}($value);
-                        }
-                    }
+            foreach ($configurations[$name] ?? [] as $method => $value) {
+                if (is_string($method) && BlockFieldConfig::supportsMethod($component, $method)) {
+                    $component->{$method}($value);
                 }
             }
 
-            // Recursively process child components
-            // In Filament v4, child components are stored in $childComponents property
-            if (property_exists($component, 'childComponents')) {
-                try {
-                    $reflection = new \ReflectionProperty($component, 'childComponents');
-                    $reflection->setAccessible(true);
-                    $childComponents = $reflection->getValue($component);
-
-                    // $childComponents is an associative array keyed by 'default' or other keys
-                    if (is_array($childComponents) && ! empty($childComponents)) {
-                        foreach ($childComponents as $key => $children) {
-                            // Children can be an array of components or a closure
-                            if (is_array($children)) {
-                                $this->applyConfigurationsToComponents($children, $configurations, $depth + 1);
-                            }
-                        }
-                    }
-                } catch (\Exception $e) {
-                    // Continue if we can't access the property
-                }
+            foreach ($this->childComponentsOf($component) as $children) {
+                $this->applyConfigurationsToComponents($children, $configurations);
             }
         }
-
-        return $components;
     }
 
     protected function getInternalLinksCallback(): ?Closure
     {
         try {
             return AtelierPlugin::get()->getInternalLinksSearchCallback();
-        } catch (\Exception $e) {
+        } catch (Throwable) {
             return null;
         }
     }
 
-    /**
-     * Recursively find RichEditor instances and attach the InternalLinkPlugin.
-     */
+    /** @param  array<int, mixed>  $components */
     protected function attachInternalLinksToRichEditors(array $components, Closure $callback): void
     {
         foreach ($components as $component) {
-            if (! ($component instanceof Component)) {
+            if (! $component instanceof Component) {
                 continue;
             }
 
             if ($component instanceof RichEditor) {
-                $component->plugins([
-                    InternalLinkPlugin::make($callback),
-                ]);
+                $component->plugins([InternalLinkPlugin::make($callback)]);
 
                 continue;
             }
 
-            // Recurse into child components
-            if (property_exists($component, 'childComponents')) {
-                try {
-                    $reflection = new \ReflectionProperty($component, 'childComponents');
-                    $reflection->setAccessible(true);
-                    $childComponents = $reflection->getValue($component);
-
-                    if (is_array($childComponents)) {
-                        foreach ($childComponents as $children) {
-                            if (is_array($children)) {
-                                $this->attachInternalLinksToRichEditors($children, $callback);
-                            }
-                        }
-                    }
-                } catch (\Exception $e) {
-                    // Continue if we can't access the property
-                }
+            foreach ($this->childComponentsOf($component) as $children) {
+                $this->attachInternalLinksToRichEditors($children, $callback);
             }
         }
     }
 
-    public function open($componentStatePath, $blockType, $uuid = null, $data = [], $fieldConfigurations = []): void
+    // Read before the schema is mounted, so the components have no container to resolve
+    // closures against yet. Truchement's per-locale clones live here too.
+    /** @return list<array<int, mixed>> */
+    private function childComponentsOf(Component $component): array
     {
-        // Handle both array (from Livewire 3 dispatch) and individual parameters
+        if (! property_exists($component, 'childComponents')) {
+            return [];
+        }
+
+        $children = (new ReflectionProperty($component, 'childComponents'))->getValue($component);
+
+        return is_array($children) ? array_values(array_filter($children, is_array(...))) : [];
+    }
+
+    public function open(mixed $componentStatePath = null, mixed $blockType = null, mixed $uuid = null, mixed $data = []): void
+    {
         if (is_array($componentStatePath)) {
-            $params = $componentStatePath;
-            $componentStatePath = $params['componentStatePath'] ?? null;
-            $blockType = $params['blockType'] ?? null;
-            $uuid = $params['uuid'] ?? null;
-            $data = $params['data'] ?? [];
-            $fieldConfigurations = $params['fieldConfigurations'] ?? [];
+            ['componentStatePath' => $componentStatePath, 'blockType' => $blockType, 'uuid' => $uuid, 'data' => $data]
+                = $componentStatePath + ['componentStatePath' => null, 'blockType' => null, 'uuid' => null, 'data' => []];
+        }
+
+        // The open event is global, so every manager on the page hears it. Only the one it names answers.
+        if ($componentStatePath !== $this->componentStatePath) {
+            return;
+        }
+
+        if (! $this->isAllowedBlockType($blockType) || ($uuid !== null && (! is_string($uuid) || ! Str::isUuid($uuid)))) {
+            $this->refuse();
+
+            return;
         }
 
         $this->blockType = $blockType;
         $this->uuid = $uuid;
-        $this->componentStatePath = $componentStatePath;
-        $this->fieldConfigurations = $fieldConfigurations;
         $this->isOpen = true;
-        $this->isPreview = false;  // Ensure we're in form mode, not preview
-        $this->previewHtml = null;  // Clear any previous preview HTML
-
-        // Remove metadata fields before filling form - they interfere with field hydration
-        $cleanData = [];
-        foreach ($data as $key => $value) {
-            if (! str_starts_with($key, '_')) {
-                $cleanData[$key] = $value;
-            }
-        }
-
-        \Log::info('BlockFormModal open - clean data', [
-            'uuid' => $uuid,
-            'cleanData' => $cleanData,
-            'has_background_image' => isset($cleanData['background_image']),
-            'background_image_value' => $cleanData['background_image'] ?? null,
-        ]);
-
-        // Let the form system initialize blockData through its statePath
-        // This prevents Livewire Entangle errors
+        $this->isPreview = false;
+        $this->previewHtml = null;
         $this->blockData = [];
 
-        // Fill form - this will populate blockData with proper structure
-        $this->form->fill($cleanData);
+        $this->form->fill($this->withoutMetadata(is_array($data) ? $data : []));
 
         $this->dispatch('open-modal', id: 'block-form-modal');
     }
 
     public function save(): void
     {
-        try {
-            // Validate the form
-            $this->form->validate();
+        if (! $this->isAllowedBlockType($this->blockType)) {
+            $this->refuse();
 
-            // Get form state - this is our single source of truth
-            // Livewire handles all the binding, including nested TranslatableContainer fields
-            $data = $this->form->getState();
-
-            \Log::info('BlockFormModal save - using form state directly', [
-                'uuid' => $this->uuid,
-                'blockType' => $this->blockType,
-                'data' => $data,
-            ]);
-
-            if (! $this->uuid) {
-                // Adding new block
-                $this->uuid = (string) Str::uuid();
-            }
-
-            // Dispatch event to parent component with the saved data
-            $this->dispatch(
-                'block-form-saved',
-                uuid: $this->uuid,
-                type: $this->blockType,
-                data: $data,
-                componentStatePath: $this->componentStatePath
-            );
-
-            $this->close();
-
-            Notification::make()
-                ->success()
-                ->title('Block saved')
-                ->send();
-
-        } catch (\Exception $e) {
-            \Log::error('BlockFormModal save error', [
-                'error' => $e->getMessage(),
-                'trace' => $e->getTraceAsString(),
-            ]);
-
-            Notification::make()
-                ->danger()
-                ->title('Error saving block')
-                ->body($e->getMessage())
-                ->send();
+            return;
         }
+
+        $data = $this->form->getState();
+
+        $this->uuid ??= (string) Str::uuid();
+
+        $this->dispatch(
+            'block-form-saved',
+            uuid: $this->uuid,
+            type: $this->blockType,
+            data: $data,
+            componentStatePath: $this->componentStatePath,
+        );
+
+        $this->close();
+
+        Notification::make()
+            ->success()
+            ->title(__('Block saved'))
+            ->send();
     }
 
     public function close(): void
@@ -391,124 +258,72 @@ class BlockFormModal extends LivewireComponent implements HasActions, HasForms
         $this->previewHtml = null;
         $this->blockType = null;
         $this->uuid = null;
-        $this->componentStatePath = null;
         $this->blockData = [];
-        $this->fieldConfigurations = [];
 
-        // Reset form state
         $this->form->fill([]);
 
         $this->dispatch('close-modal', id: 'block-form-modal');
     }
 
-    public function openPreview($blockType, $data = []): void
+    public function openPreview(mixed $componentStatePath = null, mixed $blockType = null, mixed $data = []): void
     {
-        // Handle both array (from Livewire 3 dispatch) and individual parameters
-        if (is_array($blockType)) {
-            $params = $blockType;
-            $blockType = $params['blockType'] ?? null;
-            $data = $params['data'] ?? [];
+        if (is_array($componentStatePath)) {
+            ['componentStatePath' => $componentStatePath, 'blockType' => $blockType, 'data' => $data]
+                = $componentStatePath + ['componentStatePath' => null, 'blockType' => null, 'data' => []];
+        }
+
+        if ($componentStatePath !== $this->componentStatePath) {
+            return;
+        }
+
+        if (! $this->isAllowedBlockType($blockType)) {
+            $this->refuse();
+
+            return;
         }
 
         $this->blockType = $blockType;
+        $this->uuid = null;
         $this->isOpen = true;
         $this->isPreview = true;
-        $this->blockData = $data;
-
-        // Generate preview HTML
-        $this->previewHtml = $this->generatePreview($blockType, $data);
+        $this->blockData = [];
+        $this->previewHtml = $this->generatePreview($blockType, is_array($data) ? $data : []);
 
         $this->dispatch('open-modal', id: 'block-form-modal');
     }
 
+    /** @param  class-string<BaseBlock>  $blockType */
     protected function generatePreview(string $blockType, array $data): string
     {
-        if (! class_exists($blockType)) {
-            return '<div class="text-red-600 p-4">Block type not found</div>';
-        }
-
         try {
-            // Create a new block instance
-            $block = new $blockType;
+            $block = (new $blockType)->fill([...$blockType::getPreviewDefaults(), ...$this->withoutMetadata($data)]);
 
-            // Common sensible defaults for all block types
-            $defaults = [
-                // Hero block defaults
-                'height' => 'min-h-[600px]',
-                'text_color' => 'text-white',
-                'content_alignment' => 'text-center items-center',
-                'overlay_opacity' => '40',
-                'cta_new_tab' => false,
+            return view($block::getViewPath(), $block->getViewData())->render();
+        } catch (Throwable $e) {
+            Log::error('Atelier: block preview failed', ['class' => $blockType, 'message' => $e->getMessage()]);
 
-                // Text block defaults
-                'text_alignment' => 'text-left',
-                'max_width' => 'max-w-3xl',
-
-                // Image block defaults
-                'alignment' => 'center',
-                'aspect_ratio' => 'aspect-auto',
-                'lightbox' => true,
-
-                // Gallery block defaults
-                'columns' => '3',
-                'gap' => 'gap-4',
-                'auto_rows' => false,
-
-                // Carousel block defaults
-                'autoplay' => false,
-                'show_dots' => true,
-                'show_arrows' => true,
-
-                // Video block defaults
-                'muted' => false,
-
-                // Text with image defaults
-                'image_position' => 'right',
-                'image_width' => '40',
-            ];
-
-            // Merge defaults with provided data (data overrides defaults)
-            $mergedData = array_merge($defaults, $data);
-
-            // Remove metadata fields for preview
-            // These cause issues during preview when not yet saved
-            foreach (array_keys($mergedData) as $key) {
-                // Remove metadata fields
-                if (str_starts_with($key, '_') &&
-                    (str_contains($key, '_type') || str_contains($key, '_attribute_id') || str_contains($key, '_collection'))) {
-                    unset($mergedData[$key]);
-                }
-            }
-
-            // Fill the block with merged data
-            $block->fill($mergedData);
-
-            // Get the view data
-            $viewData = $block->getViewData();
-
-            // Debug logging
-            \Log::info('BlockFormModal preview viewData', [
-                'viewData' => $viewData,
-                'blockType' => $blockType,
-            ]);
-
-            // Render the block view
-            $viewPath = $block::getViewPath();
-
-            return view($viewPath, $viewData)->render();
-        } catch (\Exception $e) {
-            \Log::error('BlockFormModal preview error', [
-                'blockType' => $blockType,
-                'data' => $data,
-                'error' => $e->getMessage(),
-                'trace' => $e->getTraceAsString(),
-            ]);
-
-            return '<div class="text-red-600 p-4">Error generating preview: ' . htmlspecialchars($e->getMessage()) . '</div>';
+            return '<div class="text-red-600 p-4">' . e(__('Error generating preview: :message', ['message' => $e->getMessage()])) . '</div>';
         }
     }
 
-    public function render()
+    /**
+     * @param  array<array-key, mixed>  $data
+     * @return array<array-key, mixed>
+     */
+    private function withoutMetadata(array $data): array
+    {
+        return array_filter($data, fn (mixed $key): bool => ! str_starts_with((string) $key, '_'), ARRAY_FILTER_USE_KEY);
+    }
+
+    private function refuse(): void
+    {
+        Notification::make()
+            ->danger()
+            ->title(__('This block cannot be edited here.'))
+            ->send();
+    }
+
+    public function render(): View
     {
         return view('atelier::livewire.block-form-modal');
     }

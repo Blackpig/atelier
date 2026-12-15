@@ -2,10 +2,28 @@
 
 namespace BlackpigCreatif\Atelier\Support;
 
+use BlackpigCreatif\Truchement\Filament\LocalisedSwitcher;
 use Filament\Schemas\Components\Section;
 
 class BlockFieldConfig
 {
+    /**
+     * Methods a per-resource configureField() or configureBlock() may call on a block field.
+     * Apps add to it with config('atelier.configurable_methods'). Storage and upload policy
+     * methods stay refused even if added there.
+     */
+    public const array CONFIGURABLE_METHODS = [
+        'label', 'placeholder', 'helperText', 'hint', 'default', 'required', 'visible', 'hidden', 'disabled',
+        'maxLength', 'minLength', 'minValue', 'maxValue', 'step', 'rows', 'columns', 'options', 'inline',
+        'maxItems', 'minItems', 'defaultItems', 'reorderable', 'collapsible', 'collapsed', 'addActionLabel',
+        'maxSize', 'minSize', 'maxFiles', 'minFiles', 'imageEditor', 'attribution', 'attributionRequired',
+    ];
+
+    public const array REFUSED_METHODS = [
+        'disk', 'directory', 'visibility', 'acceptedFileTypes', 'getUploadedFileNameForStorageUsing',
+        'saveUploadedFileUsing', 'preserveFilenames', 'storeFileNamesIn', 'preset',
+    ];
+
     protected static array $configurations = [];
 
     protected static array $temporaryConfigurations = [];
@@ -148,6 +166,73 @@ class BlockFieldConfig
         static::$configurations = [];
         static::$temporaryConfigurations = [];
         static::$schemaModifiers = [];
+    }
+
+    /** @return list<string> */
+    public static function configurableMethods(): array
+    {
+        $methods = [...self::CONFIGURABLE_METHODS, ...(array) config('atelier.configurable_methods', [])];
+
+        return array_values(array_diff($methods, self::REFUSED_METHODS));
+    }
+
+    /**
+     * Keeps only allowlisted methods whose values are scalars, null or arrays of them, so
+     * per-resource configuration can neither reach storage settings nor carry a callable.
+     *
+     * @param  array<array-key, mixed>  $fields  field name => [method => value]
+     * @return array<string, array<string, mixed>>
+     */
+    public static function sanitise(array $fields): array
+    {
+        $allowed = static::configurableMethods();
+        $clean = [];
+
+        foreach ($fields as $fieldName => $config) {
+            if (! is_string($fieldName) || ! is_array($config)) {
+                continue;
+            }
+
+            foreach ($config as $method => $value) {
+                if (is_string($method) && in_array($method, $allowed, true) && static::isPlainValue($value)) {
+                    $clean[$fieldName][$method] = $value;
+                }
+            }
+        }
+
+        return $clean;
+    }
+
+    // A localised field is a LocalisedSwitcher that forwards field methods to its per-locale
+    // clones through __call, so method_exists() alone would skip them.
+    public static function supportsMethod(object $component, string $method): bool
+    {
+        if (method_exists($component, $method)) {
+            return true;
+        }
+
+        if (! $component instanceof LocalisedSwitcher) {
+            return false;
+        }
+
+        $clone = array_values($component->getClones())[0] ?? null;
+
+        return $clone !== null && method_exists($clone, $method);
+    }
+
+    private static function isPlainValue(mixed $value): bool
+    {
+        if (is_array($value)) {
+            foreach ($value as $item) {
+                if (! static::isPlainValue($item)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        return $value === null || is_scalar($value);
     }
 
     /**

@@ -3,7 +3,6 @@
 namespace BlackpigCreatif\Atelier;
 
 use BlackpigCreatif\Atelier\Livewire\BlockFormModal;
-use BlackpigCreatif\Atelier\Livewire\LocaleSelector;
 use BlackpigCreatif\Grimoire\Facades\Grimoire;
 use Closure;
 use Filament\Contracts\Plugin;
@@ -80,7 +79,6 @@ class AtelierPlugin implements Plugin
         // Register Livewire components ONCE globally (with guard)
         if (! static::$hasRegisteredLivewireComponents) {
             Livewire::component('atelier-block-form-modal', BlockFormModal::class);
-            Livewire::component('atelier-locale-selector', LocaleSelector::class);
             static::$hasRegisteredLivewireComponents = true;
         }
 

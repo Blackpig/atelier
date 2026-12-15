@@ -33,6 +33,14 @@ class TextWithImageBlock extends BaseBlock
         return 'atelier.icons.text-image';
     }
 
+    public static function getPreviewDefaults(): array
+    {
+        return [
+            'image_position' => 'right',
+            'image_width' => '40',
+        ];
+    }
+
     public static function getSchema(): array
     {
         return [

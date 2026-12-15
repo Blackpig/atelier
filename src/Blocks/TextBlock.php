@@ -30,6 +30,15 @@ class TextBlock extends BaseBlock
         return 'atelier.icons.text';
     }
 
+    public static function getPreviewDefaults(): array
+    {
+        return [
+            'text_alignment' => 'text-left',
+            'max_width' => 'max-w-3xl',
+            'columns' => '1',
+        ];
+    }
+
     public static function getSchema(): array
     {
         return [

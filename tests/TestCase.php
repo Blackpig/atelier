@@ -56,6 +56,7 @@ class TestCase extends Orchestra
         $app['config']->set('app.cipher', 'AES-256-CBC');
         $app['config']->set('truchement.locales', ['en' => 'English', 'fr' => 'Français', 'nl' => 'Nederlands']);
         $app['config']->set('truchement.default', 'en');
+        $app['view']->addNamespace('fixtures', __DIR__ . '/Fixtures/views');
     }
 
     protected function defineDatabaseMigrations(): void
