@@ -1,0 +1,106 @@
+# Atelier v3 planning
+
+Block translations move onto Truchement, and block storage moves from EAV rows to one JSON column.
+
+The approved plan is at `~/.claude/plans/curious-scribbling-boot.md`. This file is the in-repo record. If the two disagree, fix both.
+
+## Why
+
+Paula Koning (en/fr/nl) needs Truchement, ChambreNoir 3.0 and Atelier v3 in production before the client starts populating the site on 2026-12-28. Go/no-go is 2026-12-23. Atelier v3 work is scheduled Sat 2026-12-19 to Tue 2026-12-22. Truchement v1.0.0 is tagged 2026-12-22, so any API Atelier needs from it must land before then.
+
+Atelier 2 has EAV storage (one row per field per locale), its own `translatable` macro, `app.locales` and a session locale, and almost no tests. The audit (`~/Clients/Sites/filament-packages/AUDIT-2026-12-05.md`, sections 3 and 6) found data loss, a file leak and two security holes in it.
+
+## Decisions
+
+- **D1. ChambreNoir does not wait for Atelier 3 and there is no CN 4.0 for the switch.** Atelier 3 ships a deprecated `Field::macro('translatable')` that calls `->localised()`, and keeps `BaseBlock::getTranslatableFields()` as a deprecated, ignored method. CN's `GalleriesBlock` then runs unchanged on Atelier 2 and 3. CN 3.0 (already merged to CN main as PR #12, untagged) tags with no `conflict` on Atelier. The later switch of `GalleriesBlock` to `->localised()` requires `atelier: ^3.0` and is a CN major (4.0). Backlog item.
+- **D2. CN's raw SQL on EAV tables is descoped for go-live.** `BlockImageDiscoverer` and `ImageRegenerationService` read and write `atelier_block_attributes`. CN 3.0 gets a guard in the regenerate command: if `atelier_blocks.data` exists, stop with a clear message. Proper fix is an `ImageSourceDiscoverer` contract, later.
+- **D3. Storage is Truchement's marker shape in `atelier_blocks.data`.** JSON, nullable, cast with `AsLocalised::structure()`. Translated leaves are `{"_t": {"en": "..."}}`. The data describes itself, which removes the `getTranslatableFields()` drift, both schema scanners and the repeater heuristic.
+- **D4. The migration reads the EAV `translatable` and `locale` columns, not the block schema.** Schema scanning would reproduce the drift bug. Legacy plain values in fields that are now localised are tolerated by Truchement (a plain value belongs to the default locale).
+- **D5. Atelier 3.0.0 requires** PHP ^8.4, `blackpig-creatif/truchement: ^1.0` (path repo `../truchement` with a `versions` pin during development, as CN does) and `blackpig-creatif/chambre-noir: ^3.0`. EAV tables and `AtelierBlockAttribute` stay, deprecated, until 3.1 or later.
+
+## Findings that shaped the plan
+
+1. CN PR #12 is merged to CN main. CN main is effectively 3.0: PHP ^8.4, Truchement `^1.0` via path repo. `GalleriesBlock` still uses `->translatable()`.
+2. Atelier 2 requires `chambre-noir: ^2.0`, so PK cannot run Atelier 2 with CN 3.0. The go/no-go fallback needs an Atelier 2.1.2 allowing `^2.0|^3.0`, cut from a `2.x` branch.
+3. PK app code uses the macro (`PracticesBlock`, `QuoteBlock`, `AtelierServiceProvider` via `BlockConfigurator`). Other client sites will too.
+4. The modal's locale switcher is Atelier's `LocaleSelector` (session key `atelier.current_locale`). Truchement's `PageLocaleSwitcher` is a header `ActionGroup`. Whether it works inside a modal is unproven.
+5. `BlockFormModal::open()` takes five client-controlled arguments, including `blockType` and `fieldConfigurations`. Closures in `fieldConfigurations` never survived JSON, so per-resource `configureBlock(..., fn)` is silently ignored.
+6. `LocalisedSwitcher::getName()` exists, so name-based `BlockConfigurator` operations should still work. Test it.
+
+## Steps
+
+### 0. Scaffolding (Sat 19, morning)
+- `2.x` branch from main at v2.1.1. Release 2.1.2: allow `chambre-noir: ^2.0|^3.0`, nothing else. Prove Atelier 2 + CN 3.0 + Truchement installs and edits in the PK worktree.
+- `v3` branch for all v3 work, PR into `main`.
+- Truchement spike (1.5h timebox, throwaway test):
+  1. Can a locale switcher sit in the modal? If not, request a small public API in Truchement.
+  2. Does `->localised()` work in container mode on a Repeater inside the real modal, with RetouchMediaUpload siblings skipped?
+  3. Do `BlockConfigurator` insert, remove and configure find and apply to `LocalisedSwitcher` by name?
+  4. Does the `RichEditor` reflection walk for InternalLinkPlugin reach the per-locale clones?
+  5. Is a "flatten structure to one locale" helper needed? Add to Truchement only for three or more Atelier call sites.
+
+### 1. Storage and model (Sat 19)
+- Migration adding nullable JSON `data` to `atelier_blocks` (uses `atelier.table_prefix`, has `down()`). Additive.
+- `AtelierBlock`: `data` cast, delete the scanners and EAV hydration, `hydrateBlock()` memoised per request per locale, `clearCache()` via `Locales::codes()`, `attributes()` deprecated, clear exception for an unregistered `block_type`.
+- `BaseBlock::getTranslated()` shim over `Localised::in()`, falling back through the default locale (today it falls back to the first key). `getTranslations()` uses `->all()`.
+- `HasCallToActions` uses `Localised`; the CTA repeater uses container mode with `except: ['url', 'icon', 'style', 'new_tab']`. Audit the 9 block views and the `MakeAtelierBlockCommand` stubs for direct array access.
+- Replace every `app.locales` and `atelier.default_locale` read with `Locales`. Remove the `default_locale` config key.
+
+### 2. Alias and block schemas (Sat 19 to Sun 20)
+- Delete `ConfiguresTranslatableFields`. Register `Field::macro('translatable', fn () => $this->localised())` with a once-per-request deprecation log.
+- In-package blocks move to `->localised()` (21 sites). `->required()` now means required in the default locale only (was all locales, including hidden ones): document it.
+- `MakeAtelierBlockCommand` stubs generate `->localised()`.
+
+### 3. BlockManager and observer (Sun 20)
+- Hydrate straight from `data`. Save in one `DB::transaction`: validate every `type` is a registered `BaseBlock` subclass, delete orphans through model `delete()`, one `updateOrCreate` per block.
+- Delete the EAV save and extract code, `CustomBuilder`, the unbound `Atelier` facade alias and `registerGlobalBlockConfigurations` after checking nothing references them (PK and CN included).
+- `Support/BlockFileCleaner`: walks `data` for files. ChambreNoir image arrays go through `ImageCleanupService::cleanupSingleImage` (guard `class_exists`), plain paths through the configured disk. Runs on `deleting` and as an old-minus-new diff on save, including gallery and carousel image lists. Deletes run in `DB::afterCommit`.
+- Remove every `Log::info` and `Log::debug` that carries block content. `Log::error` keeps block id, class and message only.
+
+### 4. Modal (Sun 20 to Mon 21)
+- Use `->localised()` fields. Replace `LocaleSelector` and the session key with the Truchement switcher (spike result).
+- Security: `#[Locked]` on `blockType`, `uuid`, `componentStatePath`, `fieldConfigurations`. `open()` rejects any `blockType` outside the server-side registry or not a `BaseBlock` subclass. `fieldConfigurations` accepts only allowlisted methods (list in `BlockFieldConfig`, extendable by config) with scalar or array values; `disk`, `directory`, `acceptedFileTypes`, `visibility` and closure-taking methods are refused. Validate `type` and `uuid` on save.
+- Residual risk, documented: `->blocks([...])` restrictions on a single BlockManager are not enforced server-side. Panel auth only.
+- Move the preview defaults table into the blocks.
+
+### 5. `atelier:migrate-to-json` (Mon 21)
+Signature: `atelier:migrate-to-json {--dry-run} {--execute} {--block=} {--force} {--verify}`.
+- No flags means dry run. Writing needs `--execute`.
+- Per block report: id, type, blockable, EAV row count, converted keys, translatable keys, locales, collections and item counts, status (`ok`, `empty`, `skipped`, `drift`).
+- Writes `data` per block in its own transaction, only where `data` is null (`--force` rewrites). Never deletes EAV rows.
+- `--verify` hydrates each block through a retained `Legacy/EavHydrator` and compares with the JSON result. Mismatches fail the block. The legacy hydrator goes when EAV goes.
+- Drift report (stored shape against current schema). Report only.
+- Console output before each block and a summary. Non-zero exit on any failure.
+- **Destructive in effect.** It removes nothing, but after cutover edits go only to JSON, so rolling back to Atelier 2 loses them. Flag before running anywhere. Back up first. Dry run and `--verify` on the PK DB copy first. Any production run needs Stuart's explicit confirmation.
+
+### 6. ChambreNoir (Mon 21)
+- Guard in the regenerate command (D2). `GalleriesBlock` untouched. CN CI waits for Truchement on Packagist.
+
+### 7. Tests, docs, PK verification (Mon 21 to Tue 22)
+- Pest on SQLite. Cover: model round trip and legacy shapes; the `getTranslated` shim; the French subtitle regression; the migration command (dry run writes nothing, execute, idempotent, `--force`, `--verify` mismatch, EAV untouched); BlockManager save atomicity and file cleanup (orphan, gallery image removal, rollback keeps files); the modal (marked data in and out, default-locale required, forged `blockType` rejected, disallowed config refused, locked props); the alias and `BlockConfigurator` against localised fields; arch rules (no `dd`/`dump`/`ray`, no `Log::info`/`Log::debug` in `src`). Keep the Grimoire tests.
+- Docs: `UPGRADING.md`, `CHANGELOG.md`, README, `docs/*.md`, Boost guidelines in `resources/boost`. No em or en dashes.
+- PK, worktree with a DB copy only: path-repo Atelier and Truchement, convert `PracticesBlock`, `QuoteBlock` and `AtelierServiceProvider`, dry run, `--verify`, execute on the copy. Playwright as the Claude admin user: edit every block type in en/fr/nl, switch locale in the modal, confirm `nl` survives in the DB, render the front end in all three locales, delete a block and a gallery image and check the files.
+
+### 8. Release (Tue 22 to Wed 23)
+After Truchement 1.0.0 is public: swap path repos for `^1.0`, run `/bpc-package-release` for Atelier 3.0.0 and 2.1.2, and CN 3.0.0 with the guard. Update `~/.claude/backlog.md`.
+
+## Out of scope for v3
+
+Block registry (`Atelier::registerBlock()`), `HasStructuredData` and the Sceau cycle, moving `GalleriesBlock` into Atelier, `ImageSourceDiscoverer`, a scheduled orphan prune, the rest of the BlockManager slimming. All go in the backlog.
+
+## Fallback at go/no-go
+
+If Atelier 3 is not ready: ship Truchement, CN 3.0, Atelier 2.1.2 and the PK model conversion. That fixes the `nl` wipe on its own.
+
+## Verification
+
+- `vendor/bin/pest` green, `vendor/bin/pint --test`, CI on PHP 8.4 with Laravel 12 and 13.
+- Migration `--verify` clean on the PK DB copy; `nl` survives an edit and save of an existing block.
+- Playwright pass as in step 7.
+- A forged `blockType` and a forged `acceptedFileTypes` config are refused.
+
+## Scratchpad
+
+New ideas go here, not straight into code.
+
+-
