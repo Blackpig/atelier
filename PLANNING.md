@@ -101,6 +101,20 @@ Differences from the plan:
 - `Support/BlockFileCleaner`: walks `data` for files. ChambreNoir image arrays go through `ImageCleanupService::cleanupSingleImage` (guard `class_exists`), plain paths through the configured disk. Runs on `deleting` and as an old-minus-new diff on save, including gallery and carousel image lists. Deletes run in `DB::afterCommit`.
 - Remove every `Log::info` and `Log::debug` that carries block content. `Log::error` keeps block id, class and message only.
 
+#### Step 3 progress (2026-12-15)
+Done: `BlockManager` hydrates from `data` (marked shape, through `AtelierBlock::getFormData()`) and saves in one transaction: orphans go through model `delete()`, one `updateOrCreate` per block writes `data`, `position` and `is_published`, and `is_published` plus `_`-prefixed keys are stripped from `data`. All EAV save and extract code, both schema scanners and every `Log::info`/`Log::debug` in `BlockManager` are gone (1,242 to about 630 lines). `CustomBuilder`, the `Atelier` facade and its composer alias, and the empty `registerGlobalBlockConfigurations()` hook are deleted (nothing referenced them: PK, LFA, Notoriety, FilamentPHP, CN and Magistere checked; LFA's method of that name is on its own provider). `Support/BlockFileCleaner` and the observer handle files. 86 tests.
+
+How the state is checked: a form rule and `saveBlocks()` share `findStateError()`. Refused: a non-list state, a missing or invalid uuid, duplicate uuids, non-array `data`, a uuid stored on another record, and a type that is not a `BaseBlock` subclass or not offered by this manager. A stored block keeps its type even if the manager no longer offers it, so dropping a class from a collection never blocks editing a page; changing a stored block to an unoffered type is refused. This means `->blocks([...])` restrictions are enforced on save, which narrows the step 4 residual risk to the modal's `open()`.
+
+How files are found and deleted: the walker skips translated values (Truchement refuses upload fields) and takes ChambreNoir arrays (`original` plus `conversions`) and strings that look like relative file paths (a slash, an extension, no scheme, no leading slash, no `..`, no `livewire-tmp`). Removed files are the old-minus-new diff of kept blocks plus everything in deleted blocks, deleted on `DB::afterCommit` from the new `atelier.disk` config key (default `public`, as v2 hard-coded for ChambreNoir). Before deleting, a file still referenced by any block's `data` (a `LIKE` on the raw JSON) is kept, which covers shared uploads and an image moved between blocks. The observer runs on `deleted`, not `deleting`: outside a transaction the block would otherwise count as still using its own files.
+
+Differences from the plan and notes for later steps:
+- Step 5: the EAV read fallback must hook into `AtelierBlock::getFormData()` (BlockManager hydration) as well as `resolveBlock()` (front end). Until then a block with EAV rows and null `data` hydrates empty in the admin, and a save writes `[]` over the null, so `migrate-to-json` would skip it without `--force`. The branch is not deployed anywhere, so this only matters if step 5 slips.
+- Step 4 residual risk to document: a panel user can put any relative path into block data and later remove it, which deletes that file from the `atelier.disk` disk (Flysystem refuses traversal). Panel auth only, as for `blockType`.
+- Step 6: ChambreNoir's `RetouchMediaUpload::getOldImageData()` comment and `ImageCleanupService::cleanupOldImages()` refer to `BlockManager::saveBlockAttributes()`, which no longer exists. `cleanupOldImages` reads EAV rows and is now unused by Atelier.
+- Magistere imports `Blackpig\Atelier\Facades\Atelier` (wrong namespace, never existed) and calls `Atelier::registerBlocks()`, behind `class_exists`, so it is dead code. It belongs with the block registry backlog item.
+- No arch test yet for `Log::info`/`Log::debug` in `src`: `BlockFormModal` still has five (step 4). Add the arch test in step 4 once they are gone.
+
 ### 4. Modal (Sun 20 to Mon 21)
 - Use `->localised()` fields. Replace `LocaleSelector` and the session key with the Truchement switcher (spike result).
 - Security: `#[Locked]` on `blockType`, `uuid`, `componentStatePath`, `fieldConfigurations`. `open()` rejects any `blockType` outside the server-side registry or not a `BaseBlock` subclass. `fieldConfigurations` accepts only allowlisted methods (list in `BlockFieldConfig`, extendable by config) with scalar or array values; `disk`, `directory`, `acceptedFileTypes`, `visibility` and closure-taking methods are refused. Validate `type` and `uuid` on save.
@@ -128,21 +142,20 @@ Signature: `atelier:migrate-to-json {--dry-run} {--execute} {--block=} {--force}
 ### 8. Release (Tue 22 to Wed 23)
 After Truchement 1.0.0 is public: swap path repos for `^1.0`, run `/bpc-package-release` for Atelier 3.0.0 and 2.1.2, and CN 3.0.0 with the guard. Update `~/.claude/backlog.md`.
 
-## Handoff (2026-12-15, end of step 2)
+## Handoff (2026-12-15, end of step 3)
 
-State: steps 0, 1 and 2 are done and pushed on `v3` (latest `d19b4aa`). Next is step 3. Atelier PR #18 (2.x) and Sceau PR #13 are merged, Truchement PRs #5 and #6 and CN PRs #12 and #13 are merged. Tags (Atelier 2.1.2, Sceau 2.0.3, Truchement 1.0.0, CN 3.0.0) wait for Stuart, in that dependency order, at step 8.
+State: steps 0 to 3 are done on `v3`. Next is step 4 (the modal). Atelier PR #18 (2.x) and Sceau PR #13 are merged, Truchement PRs #5 and #6 and CN PRs #12 and #13 are merged. Tags (Atelier 2.1.2, Sceau 2.0.3, Truchement 1.0.0, CN 3.0.0) wait for Stuart, in that dependency order, at step 8.
 
 Environment:
-- Atelier `v3` uses symlinked path repos `../chambre-noir` (pinned 3.0.0), `../truchement` (1.0.0) and, dev only, `../sceau` (2.0.3). Keep those checkouts on `main`. `vendor/bin/pest` (53 tests, SQLite) and `vendor/bin/pint --dirty` run from the repo root.
+- Atelier `v3` uses symlinked path repos `../chambre-noir` (pinned 3.0.0), `../truchement` (1.0.0) and, dev only, `../sceau` (2.0.3). Keep those checkouts on `main`. `vendor/bin/pest` (86 tests, SQLite) and `vendor/bin/pint --dirty` run from the repo root.
+- Test fixtures: `tests/Fixtures/Page` (a host model using `HasAtelierBlocks`, table from `tests/Fixtures/migrations`), `PlainBlock`, `OtherBlock`, and `tests/Fixtures/Livewire/PageForm` (a Livewire form with one `BlockManager`, no view rendered). Modal tests in step 4 can follow the same pattern.
 - PK worktree: `~/Clients/Sites/paulakoning-atelier-v3`, branch `atelier-v3`, https://paulakoning-atelier-v3.test, DB copy `__paula_koning_atelier_v3__`, Claude admin user (`claude@blackpig.eu` / `password`, copy only). It runs Atelier 2.1.2 from a vendor copy and has uncommitted `composer.json` and `composer.lock` changes (path repos for the local checkouts). Never touch `~/Clients/Sites/paulakoning`. Its dev DB may not match production; Stuart is arranging a production dump for the migration rehearsal.
-- Local branch `spike/truchement` (worktree `/tmp/atelier-spike`, may vanish; the branch stays in the repo) holds the throwaway spike tests. The modal tests (container mode with an upload sibling, the RichEditor walk, `method_exists` skipping forwarded methods) are to be ported into real tests in step 4.
+- Local branch `spike/truchement` holds the throwaway spike tests. The modal tests (container mode with an upload sibling, the RichEditor walk, `method_exists` skipping forwarded methods) are to be ported into real tests in step 4.
 
-Step 3 starting points (read the spike results and step 1 and 2 progress above first):
-- `src/Forms/Components/BlockManager.php` (1,242 lines): `setUp()` has the `afterStateHydrated` and `saveRelationshipsUsing` hooks. Everything EAV (`extractBlockAttributes`, `saveBlockAttributes`, `saveRepeaterCollection`, `createAttribute`, `isRepeaterData`, both schema scanners, `saveBlockAttributesStatic`, `isLocaleKeyedArray`) is replaced by `data`. Check what in `resources/views/forms/components/block-manager.blade.php` and the Alpine side assumes locale-keyed data before changing the state shape.
-- `src/Observers/AtelierBlockObserver.php` deletes nothing today (attributes are deleted before the block, so it finds no files). `ChambreNoir\Services\ImageCleanupService::cleanupSingleImage($imageData, $disk, $context)` is the existing cleaner for ChambreNoir image arrays (they carry an `original` key).
-- 33 `Log::info/debug` calls with block content are in `BlockManager` and `BlockFormModal`; `BlockFormModal`'s are step 4.
-- Verify nothing references `CustomBuilder`, the `Atelier` facade alias, `registerGlobalBlockConfigurations` or `AtelierPlugin::blocks()` (check PK and CN as well) before deleting them.
-- Add tests as listed in step 7 for save atomicity (a failing second block leaves the first intact), orphan deletion and gallery image cleanup, and file deletes happening only after commit.
+Step 4 starting points (read the spike results and the step 1 to 3 progress above first):
+- `src/Livewire/BlockFormModal.php`: `open()` takes the five client-controlled arguments; `save()` dispatches `block-form-saved` with `getState()`. Five `Log::` calls carry block content. `applyConfigurationsToComponents` uses `method_exists` (switch to `is_callable` plus the allowlist).
+- `src/Livewire/LocaleSelector.php`, its view and the `atelier.current_locale` session key go; `<x-truchement::locale-switcher />` replaces them. Then the last `app.locales` and `atelier.default_locale` readers (`translatable-indicator` view) and the `default_locale` config key can go.
+- `BlockManager::findStateError()` already refuses unoffered types on save. The modal's `open()` still needs its own registry check (`BlockManager::getBlockClasses()` is per field; the modal does not know which field opened it beyond `componentStatePath`).
 
 ## Out of scope for v3
 

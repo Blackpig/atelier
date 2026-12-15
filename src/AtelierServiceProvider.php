@@ -41,7 +41,6 @@ class AtelierServiceProvider extends PackageServiceProvider
 
     public function packageRegistered(): void
     {
-        $this->registerGlobalBlockConfigurations();
         $this->registerSchemaDriver();
     }
 
@@ -133,22 +132,5 @@ class AtelierServiceProvider extends PackageServiceProvider
         }
 
         $this->app->singleton(BlockSchemaDriverInterface::class, $driverClass);
-    }
-
-    /**
-     * Register global block field configurations.
-     * These apply to all resources unless overridden per-resource.
-     *
-     * Override this method in your application's service provider
-     * to register global block field configurations.
-     *
-     * Example use cases:
-     * - Hide fields that aren't needed across all projects
-     * - Limit options for fields globally
-     * - Set default visibility or behavior
-     */
-    protected function registerGlobalBlockConfigurations(): void
-    {
-        // Intentionally empty - override in app provider
     }
 }
