@@ -40,6 +40,14 @@ Atelier 2 has EAV storage (one row per field per locale), its own `translatable`
   4. Does the `RichEditor` reflection walk for InternalLinkPlugin reach the per-locale clones?
   5. Is a "flatten structure to one locale" helper needed? Add to Truchement only for three or more Atelier call sites.
 
+#### Step 0 progress (2026-12-15)
+- Done: `2.x` branch cut; Atelier PR #18 (CN `^2.0 || ^3.0`) and Sceau PR #13 (same, Sceau 2.0.3) merged. Tags v2.1.2 and v2.0.3 wait for CN 3.0 and Truchement 1.0.0 being published, then `/bpc-package-release` (Stuart).
+- Correction found: Sceau 2.0.2 also pinned `chambre-noir ^2.0`, so the fallback needed Sceau 2.0.3 as well. Confessionnal has the same pin; PK does not use it.
+- PK worktree: `~/Clients/Sites/paulakoning-atelier-v3` (branch `atelier-v3`, https://paulakoning-atelier-v3.test), DB copy `__paula_koning_atelier_v3__` from `__paula_koning_dev__`, Claude admin user in the copy only. Fallback proven there: Atelier 2.1.2 + CN 3.0.0 + Truchement 1.0.0 + Sceau 2.0.3 install, the homepage lists all 7 blocks and the Hero block opens in the modal. Its `composer.json` uses temporary path repos (`/tmp/cn-main`, `/tmp/sceau-cn3`) until the tags exist.
+- PK does not register `ChambreNoirPlugin` and its dev DB has 0 galleries. Check the production dump before treating the CN gallery `nl` wipe as a PK problem.
+- The dev DB may not mirror production. The `migrate-to-json` rehearsal needs a production dump, restored into a separate database. Stuart is arranging it.
+- Still to do in step 0: the Truchement spike (five questions above).
+
 ### 1. Storage and model (Sat 19)
 - Migration adding nullable JSON `data` to `atelier_blocks` (uses `atelier.table_prefix`, has `down()`). Additive.
 - `AtelierBlock`: `data` cast, delete the scanners and EAV hydration, `hydrateBlock()` memoised per request per locale, `clearCache()` via `Locales::codes()`, `attributes()` deprecated, clear exception for an unregistered `block_type`.
