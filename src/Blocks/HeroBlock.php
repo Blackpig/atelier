@@ -46,20 +46,20 @@ class HeroBlock extends BaseBlock
                         ->required()
                         ->maxLength(255)
                         ->placeholder('Your compelling headline')
-                        ->translatable(),  // ← Must be LAST
+                        ->localised(),
 
                     TextInput::make('subheadline')
                         ->label('Subheadline')
                         ->maxLength(500)
                         ->placeholder('Supporting text or tagline')
-                        ->translatable(),  // ← Must be LAST
+                        ->localised(),
 
                     Textarea::make('description')
                         ->label('Description')
                         ->rows(3)
                         ->maxLength(1000)
                         ->placeholder('Brief description or value proposition')
-                        ->translatable(),  // ← Must be LAST
+                        ->localised(),
                 ])
                 ->collapsible(),
 
@@ -138,11 +138,6 @@ class HeroBlock extends BaseBlock
             // Include common options
             ...static::getCommonOptionsSchema(),
         ];
-    }
-
-    public static function getTranslatableFields(): array
-    {
-        return ['headline', 'subheadline', 'description'];
     }
 
     public function render(): View

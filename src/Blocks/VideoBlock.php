@@ -40,20 +40,20 @@ class VideoBlock extends BaseBlock
                         ->label('Title')
                         ->maxLength(255)
                         ->placeholder('Optional video title')
-                        ->translatable(),
+                        ->localised(),
 
                     TextInput::make('subtitle')
                         ->label('Subtitle')
                         ->maxLength(255)
                         ->placeholder('Optional video subtitle')
-                        ->translatable(),
+                        ->localised(),
 
                     Textarea::make('description')
                         ->label('Description')
                         ->rows(2)
                         ->maxLength(500)
                         ->placeholder('Optional video description')
-                        ->translatable(),
+                        ->localised(),
 
                     TextInput::make('video_url')
                         ->label('Video URL')
@@ -108,11 +108,6 @@ class VideoBlock extends BaseBlock
             // Include common options
             ...static::getCommonOptionsSchema(),
         ];
-    }
-
-    public static function getTranslatableFields(): array
-    {
-        return ['title', 'description'];
     }
 
     public function render(): View

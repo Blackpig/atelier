@@ -79,12 +79,21 @@ Deliberately not done yet (their own steps):
 
 The branch is not runnable end to end until step 3: the admin still saves EAV rows while the front end now reads `data`.
 
-Open risk for step 5: a block with EAV rows and a null `data` renders empty. An app that deploys v3 code before running `atelier:migrate-to-json` would show empty blocks in between. Recommendation: step 5's EAV converter also serves as a read fallback while `data` is null, so the order of deploy and command does not matter. Stuart to confirm.
+Open risk for step 5: a block with EAV rows and a null `data` renders empty. An app that deploys v3 code before running `atelier:migrate-to-json` would show empty blocks in between. Recommendation: step 5's EAV converter also serves as a read fallback while `data` is null, so the order of deploy and command does not matter. **Confirmed by Stuart (2026-12-15): yes.** Step 5 builds the converter once and uses it both for the command and as the read fallback.
 
 ### 2. Alias and block schemas (Sat 19 to Sun 20)
 - Delete `ConfiguresTranslatableFields`. Register `Field::macro('translatable', fn () => $this->localised())` with a once-per-request deprecation log.
 - In-package blocks move to `->localised()` (21 sites). `->required()` now means required in the default locale only (was all locales, including hidden ones): document it.
 - `MakeAtelierBlockCommand` stubs generate `->localised()`.
+
+#### Step 2 progress (2026-12-15)
+Done: `ConfiguresTranslatableFields` deleted; `Field::macro('translatable')` is now an alias for `->localised()` (registered in `AtelierServiceProvider`, skipped if another package already owns the name). All in-package blocks use `->localised()`, their `getTranslatableFields()` methods are gone, `MakeAtelierBlockCommand` stubs generate `->localised()`. `FaqsBlock` is now container mode: question and answer are localised (they were never translatable before), `getValidFaqPairs()` is public and returns plain strings in the block locale, and the view uses it. 53 tests.
+
+Differences from the plan:
+- The deprecation warning is logged once per request only outside production. ChambreNoir's `GalleriesBlock` uses the alias on every modal open, so logging in production would be noise for a year.
+- `VideoBlock` also localises `subtitle`, which its old `getTranslatableFields()` omitted: the audit's subtitle drift, now pinned by a test that lists the localised fields of every in-package block.
+- `VideoBlock` and `FaqsBlock` import Sceau's `SchemaType`, so they cannot even load without Sceau (audit: undeclared cycle). Sceau is a `require-dev` path repo (`../sceau`, pinned 2.0.3) so the tests can load them. The cycle itself stays in the backlog.
+- Behaviour changes to document in `UPGRADING.md` (step 7): `->required()` on a localised field now means the default locale only; FAQ question and answer become per-locale fields, and FAQs saved as plain strings read as the default locale.
 
 ### 3. BlockManager and observer (Sun 20)
 - Hydrate straight from `data`. Save in one `DB::transaction`: validate every `type` is a registered `BaseBlock` subclass, delete orphans through model `delete()`, one `updateOrCreate` per block.

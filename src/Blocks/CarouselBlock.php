@@ -43,7 +43,7 @@ class CarouselBlock extends BaseBlock
                         ->label('Title')
                         ->maxLength(255)
                         ->placeholder('Optional carousel title')
-                        ->translatable(),
+                        ->localised(),
 
                     RetouchMediaUpload::make('images')
                         ->label('Images')
@@ -108,11 +108,6 @@ class CarouselBlock extends BaseBlock
             // Include common options
             ...static::getCommonOptionsSchema(),
         ];
-    }
-
-    public static function getTranslatableFields(): array
-    {
-        return ['title'];
     }
 
     public function render(): View

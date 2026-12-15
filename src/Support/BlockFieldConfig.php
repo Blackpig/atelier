@@ -356,7 +356,7 @@ class BlockFieldConfig
     /**
      * Find the index of a component by field name within a flat array.
      * Checks getName() for plain Fields and the raw $key property for keyed
-     * containers such as the translatable Group wrapper produced by ->translatable().
+     * containers such as the Group wrapper produced by the old translatable macro.
      * We read $key directly rather than calling getKey() to avoid accessing
      * $container before the component is mounted in a schema.
      */

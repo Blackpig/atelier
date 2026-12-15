@@ -2,7 +2,6 @@
 
 namespace BlackpigCreatif\Atelier;
 
-use BlackpigCreatif\Atelier\Concerns\ConfiguresTranslatableFields;
 use BlackpigCreatif\Atelier\Console\Commands\MakeAtelierBlockCommand;
 use BlackpigCreatif\Atelier\Console\Commands\MakeAtelierCollectionCommand;
 use BlackpigCreatif\Atelier\Contracts\BlockSchemaDriverInterface;
@@ -10,7 +9,9 @@ use BlackpigCreatif\Atelier\Filament\Clusters\AtelierDocumentationCluster;
 use BlackpigCreatif\Atelier\Models\AtelierBlock;
 use BlackpigCreatif\Atelier\Observers\AtelierBlockObserver;
 use BlackpigCreatif\Grimoire\Facades\Grimoire;
+use Filament\Forms\Components\Field;
 use Illuminate\Support\Facades\Blade;
+use Illuminate\Support\Facades\Log;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
 
@@ -62,8 +63,7 @@ class AtelierServiceProvider extends PackageServiceProvider
             );
         }
 
-        // Register translatable macro for Filament fields
-        ConfiguresTranslatableFields::configureTranslatableMacro();
+        $this->registerTranslatableAlias();
 
         // Register Blade components for icons
         Blade::anonymousComponentPath(
@@ -94,6 +94,30 @@ class AtelierServiceProvider extends PackageServiceProvider
                 __DIR__ . '/../resources/views' => resource_path('views/vendor/atelier'),
             ], 'atelier-views-all');
         }
+    }
+
+    /**
+     * ->translatable() is the Atelier 2 name for ->localised(). Client blocks and ChambreNoir's
+     * GalleriesBlock still use it, so it stays as a deprecated alias until Atelier 4.
+     */
+    protected function registerTranslatableAlias(): void
+    {
+        if (Field::hasMacro('translatable')) {
+            return;
+        }
+
+        Field::macro('translatable', function () {
+            /** @var Field $this */
+            $key = 'atelier.translatable-deprecation-logged';
+
+            if (! app()->isProduction() && ! app()->bound($key)) {
+                app()->instance($key, true);
+
+                Log::warning("Atelier: ->translatable() is deprecated and will be removed in Atelier 4. Use ->localised() on [{$this->getName()}].");
+            }
+
+            return $this->localised();
+        });
     }
 
     /**
