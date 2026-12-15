@@ -46,7 +46,21 @@ Atelier 2 has EAV storage (one row per field per locale), its own `translatable`
 - PK worktree: `~/Clients/Sites/paulakoning-atelier-v3` (branch `atelier-v3`, https://paulakoning-atelier-v3.test), DB copy `__paula_koning_atelier_v3__` from `__paula_koning_dev__`, Claude admin user in the copy only. Fallback proven there: Atelier 2.1.2 + CN 3.0.0 + Truchement 1.0.0 + Sceau 2.0.3 install, the homepage lists all 7 blocks and the Hero block opens in the modal. Its `composer.json` uses temporary path repos (`/tmp/cn-main`, `/tmp/sceau-cn3`) until the tags exist.
 - PK does not register `ChambreNoirPlugin` and its dev DB has 0 galleries. Check the production dump before treating the CN gallery `nl` wipe as a PK problem.
 - The dev DB may not mirror production. The `migrate-to-json` rehearsal needs a production dump, restored into a separate database. Stuart is arranging it.
-- Still to do in step 0: the Truchement spike (five questions above).
+- Truchement spike done 2026-12-15 (below).
+
+#### Truchement spike results (2026-12-15)
+Throwaway branch `spike/truchement` (local only: `tests/Spike`, alias macro, Truchement wired into `tests/TestCase.php`), plus a browser check in the PK worktree.
+
+1. **Locale switcher in the modal: works, one API decision needed.** Plain Blade buttons using `Alpine::setPageLocale($code)` flipped every localised field in the real slide-over (affix and menu labels included). `Alpine` is an internal-looking `final` class. Recommendation: Truchement adds a supported `<x-truchement::locale-switcher />` Blade component (buttons, no props), documented as the way to put a switcher outside a page header. Atelier then deletes `LocaleSelector` and its session key. Stuart to decide before the Truchement tag (22 Dec).
+2. **Container mode in the modal: works.** A Repeater with `->localised(except: ['url'])` beside a multiple `RetouchMediaUpload` opens, fills marked data and saves. Bare locale maps (what v2 hydration produces) are accepted. The modal emits `"nl": null` and `"<p></p>"` for untouched locales, so the cast must strip blanks on write: test it in step 1.
+3. **`BlockFieldConfig` insert and remove find a `LocalisedSwitcher` by `getName()`: works.** The recursion deliberately skips Groups, and the switcher is a Group, so nothing is matched inside it.
+4. **InternalLinkPlugin walk reaches all three RichEditor clones: works**, no change needed.
+5. **No flatten helper needed in Truchement.** About five call sites (FAQ view and block, CTA label twice, `itemLabel`), each a one-liner with `Localised::make($v)->in()`, which also accepts plain, marked and bare-map values.
+
+Found on the way (all Atelier-side, step 1 to 4):
+- `method_exists($component, $method)` is false for methods the switcher forwards through `__call`, so `BlockFieldConfig` and the modal's `applyConfigurationsToComponents` silently skip config on localised fields (`placeholder`, `helperText`, `maxLength`). Use `is_callable`, and rely on the allowlist for safety because every name is callable on a `__call` object.
+- `itemLabel` closures now receive marked state. `HasCallToActions::getRepeaterItemLabel` throws a `TypeError` on it (confirmed), and `FaqsBlock`'s `itemLabel` and its `! empty($item['question'])` filter have the same problem: a `Localised` object is never `empty()`, so blank FAQ items stop being filtered. Use `->isEmpty()` or `in()`.
+- With the Truchement macro, Atelier 2's EAV hydration only sees the English value (its scanner looks for `field.en` state paths), so other locales show empty. Expected, and fixed by hydrating from `data` in step 3.
 
 ### 1. Storage and model (Sat 19)
 - Migration adding nullable JSON `data` to `atelier_blocks` (uses `atelier.table_prefix`, has `down()`). Additive.
