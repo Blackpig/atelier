@@ -165,7 +165,13 @@ Environment:
 - Atelier `v3` uses symlinked path repos `../chambre-noir` (pinned 3.0.0), `../truchement` (1.0.0) and, dev only, `../sceau` (2.0.3). Keep those checkouts on `main`. `vendor/bin/pest` (115 tests, SQLite) and `vendor/bin/pint --dirty` run from the repo root.
 - Test fixtures: `tests/Fixtures/Page` (host model, table from `tests/Fixtures/migrations`), `PlainBlock`, `OtherBlock`, `LocalisedBlock` (localised fields in a Section, a RetouchMediaUpload, a container-mode repeater; view `fixtures::localised-block`), `Livewire/PageForm` (one BlockManager, no view rendered). The modal is tested directly with `Livewire::test(BlockFormModal::class, [mount params])`.
 - PK worktree: `~/Clients/Sites/paulakoning-atelier-v3`, branch `atelier-v3`, https://paulakoning-atelier-v3.test, DB copy `__paula_koning_atelier_v3__`, Claude admin user (`claude@blackpig.eu` / `password`, copy only). It runs Atelier 2.1.2 from a vendor copy and has uncommitted `composer.json` and `composer.lock` changes (path repos for the local checkouts). Never touch `~/Clients/Sites/paulakoning`. Its dev DB may not match production; Stuart is arranging a production dump for the migration rehearsal.
-- The `spike/truchement` branch is fully ported and can be deleted.
+- The `spike/truchement` branch and its `/tmp/atelier-spike` worktree were deleted on 2026-12-15 after the spike tests were ported.
+
+Next session, in order:
+1. Step 5: `atelier:migrate-to-json` and the shared EAV converter (starting points below). Scheduled Mon 2026-12-21, so this is ahead of plan.
+2. Step 6: the ChambreNoir regenerate-command guard (D2), and the stale `saveBlockAttributes` comment and unused `cleanupOldImages()` in CN.
+3. Step 7: tests left from the list, docs (README still documents `default_locale`, `UPGRADING.md` collects the behaviour changes recorded in the step 2 to 4 progress), then the PK worktree conversion and the Playwright pass. The browser pass is the first real check of the step 4 modal wiring.
+Still waiting on Stuart: the production dump for the migration rehearsal, and the tags at step 8.
 
 Step 5 starting points (read the step 1 to 4 progress above first):
 - The EAV read fallback hooks into two places: `AtelierBlock::getFormData()` (admin hydration) and `AtelierBlock::resolveBlock()` (front end). The converter is built once and shared with the command (Stuart confirmed 2026-12-15).
