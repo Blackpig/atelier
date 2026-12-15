@@ -3,6 +3,7 @@
 namespace BlackpigCreatif\Atelier\Concerns;
 
 use BlackpigCreatif\Atelier\Support\BlockFieldConfig;
+use BlackpigCreatif\Truchement\Localised;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
@@ -63,11 +64,9 @@ trait HasCallToActions
                     ->label('Open in new tab')
                     ->default(false),
 
-                // Label must be LAST so translatable macro works correctly
                 TextInput::make('label')
                     ->label('Button Label')
                     ->required()
-                    ->translatable()
                     ->columnSpanFull(),
             ])
             ->columns(2)
@@ -79,6 +78,8 @@ trait HasCallToActions
             ->addActionLabel('Add Call to Action')
             ->columnSpanFull()
             ->defaultItems(0);
+
+        $field->localised(except: ['url', 'icon', 'style', 'new_tab']);
 
         // Apply any field configurations from global registry
         $fieldConfig = BlockFieldConfig::get(static::class, 'ctas');
@@ -94,31 +95,13 @@ trait HasCallToActions
         return $field;
     }
 
-    /**
-     * Get label for repeater item (handles translatable fields)
-     */
     protected static function getRepeaterItemLabel(?array $state): string
     {
-        if (! $state || ! isset($state['label'])) {
-            return 'Call to Action';
-        }
+        $label = $state['label'] ?? null;
 
-        $label = $state['label'];
-
-        // If label is translatable (array of locales)
-        if (is_array($label)) {
-            $locale = app()->getLocale();
-            $defaultLocale = config('atelier.default_locale', 'en');
-
-            // Try current locale, then default locale, then first available
-            return $label[$locale]
-                ?? $label[$defaultLocale]
-                ?? reset($label)
-                ?? 'Call to Action';
-        }
-
-        // Simple string label
-        return $label ?: 'Call to Action';
+        return is_string($label) || is_array($label)
+            ? (string) (Localised::make($label)->in() ?: 'Call to Action')
+            : 'Call to Action';
     }
 
     /**
@@ -139,21 +122,13 @@ trait HasCallToActions
         return ! empty($ctas) && is_array($ctas);
     }
 
-    /**
-     * Get translated label for a CTA
-     */
     public function getCallToActionLabel(array $cta, ?string $locale = null): string
     {
-        $locale = $locale ?? app()->getLocale();
-        $label = $cta['label'] ?? [];
+        $label = $cta['label'] ?? null;
 
-        // If label is an array (translatable), get the correct locale
-        if (is_array($label)) {
-            return $label[$locale] ?? $label[config('atelier.default_locale', 'en')] ?? '';
-        }
-
-        // If label is a string, return it directly
-        return (string) $label;
+        return $label === null
+            ? ''
+            : (string) Localised::make($label)->in($locale ?? $this->locale);
     }
 
     /**

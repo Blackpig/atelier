@@ -6,6 +6,8 @@ use BlackpigCreatif\Atelier\Concerns\HasCommonOptions;
 use BlackpigCreatif\Atelier\Contracts\HasCompositeSchema;
 use BlackpigCreatif\Atelier\Contracts\HasSchemaContribution;
 use BlackpigCreatif\Atelier\Contracts\HasStandaloneSchema;
+use BlackpigCreatif\Truchement\Locales;
+use BlackpigCreatif\Truchement\Localised;
 use Filament\Support\Enums\IconSize;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Contracts\View\View as ViewContract;
@@ -50,7 +52,7 @@ abstract class BaseBlock implements HasCompositeSchema, HasSchemaContribution, H
         return 'atelier::blocks.' . static::getBlockIdentifier();
     }
 
-    // Override to specify translatable fields
+    /** @deprecated Translatable fields are declared with ->localised() in the schema and stored self-describing. Ignored. */
     public static function getTranslatableFields(): array
     {
         return [];
@@ -90,49 +92,40 @@ abstract class BaseBlock implements HasCompositeSchema, HasSchemaContribution, H
         return $this;
     }
 
-    // Get translated value for current locale
+    /**
+     * The value for a locale, falling back through the default locale. Plain values (fields that
+     * were never translatable) come back as they are. Marked values and bare locale maps are
+     * accepted because preview data and older callers still produce them.
+     */
     public function getTranslated(string $key, ?string $locale = null): mixed
     {
-        $locale = $locale ?? $this->locale ?? app()->getLocale();
+        $value = $this->get($key);
 
-        // Get the raw value first
-        $rawValue = $this->get($key);
-
-        // Check if the value is already in locale-keyed format (e.g., {"en":"value", "fr":"value"})
-        // This is more reliable than checking getTranslatableFields()
-        if (is_array($rawValue) && $this->isLocaleKeyedArray($rawValue)) {
-            return $rawValue[$locale] ?? $rawValue[array_key_first($rawValue)] ?? null;
+        if ($value instanceof Localised) {
+            return $value->in($locale ?? $this->locale);
         }
 
-        // Fallback: Check getTranslatableFields() for performance optimization
-        if (method_exists(static::class, 'getTranslatableFields') && in_array($key, static::getTranslatableFields())) {
-            $value = $this->get("{$key}.{$locale}") ?? $this->get($key);
-
-            // If the value is still an array (legacy multi-locale data), try to extract the locale
-            if (is_array($value)) {
-                return $value[$locale] ?? $value[array_key_first($value)] ?? null;
-            }
-
-            return $value;
+        if (is_array($value) && (Locales::isMarked($value) || $this->isLocaleMap($value))) {
+            return Localised::make($value)->in($locale ?? $this->locale);
         }
 
-        return $this->get($key);
+        return $value;
     }
 
-    // Get all translations for a field
+    /** @return array<string, mixed> */
     public function getTranslations(string $key): array
     {
-        $translations = [];
-        $locales = array_keys(config('app.locales', ['en' => 'English']));
+        $value = $this->get($key);
 
-        foreach ($locales as $locale) {
-            $value = $this->get("{$key}.{$locale}");
-            if ($value !== null) {
-                $translations[$locale] = $value;
-            }
+        if ($value instanceof Localised) {
+            return $value->all();
         }
 
-        return $translations;
+        if (is_array($value) && (Locales::isMarked($value) || $this->isLocaleMap($value))) {
+            return Localised::make($value)->all();
+        }
+
+        return [];
     }
 
     // View data helper
@@ -192,24 +185,8 @@ abstract class BaseBlock implements HasCompositeSchema, HasSchemaContribution, H
         return [];
     }
 
-    /**
-     * Check if an array is locale-keyed (e.g., {"en": "value", "fr": "value"})
-     */
-    protected function isLocaleKeyedArray($value): bool
+    private function isLocaleMap(array $value): bool
     {
-        if (! is_array($value) || empty($value)) {
-            return false;
-        }
-
-        $availableLocales = array_keys(config('app.locales', ['en' => 'English']));
-
-        // Check if all keys are valid locale codes
-        foreach (array_keys($value) as $key) {
-            if (! in_array($key, $availableLocales)) {
-                return false;
-            }
-        }
-
-        return true;
+        return $value !== [] && array_diff(array_keys($value), Locales::codes()) === [];
     }
 }
