@@ -30,6 +30,7 @@ class AtelierServiceProvider extends PackageServiceProvider
                 '2024_12_10_000002_create_atelier_block_attributes_table',
                 '2024_12_17_000001_add_collection_name_to_atelier_block_attributes',
                 '2024_12_17_000002_add_collection_index_to_atelier_block_attributes',
+                '2026_12_15_000001_add_data_to_atelier_blocks_table',
             ])
             ->hasCommands([
                 MakeAtelierBlockCommand::class,

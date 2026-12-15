@@ -69,6 +69,18 @@ Found on the way (all Atelier-side, step 1 to 4):
 - `HasCallToActions` uses `Localised`; the CTA repeater uses container mode with `except: ['url', 'icon', 'style', 'new_tab']`. Audit the 9 block views and the `MakeAtelierBlockCommand` stubs for direct array access.
 - Replace every `app.locales` and `atelier.default_locale` read with `Locales`. Remove the `default_locale` config key.
 
+#### Step 1 progress (2026-12-15)
+Done on `v3`: composer wiring (PHP ^8.4, `chambre-noir ^3.0` and `truchement ^1.0` through symlinked path repos with version pins); migration adding nullable JSON `data` (registered in `hasMigrations`, so apps must publish it like the others); `AtelierBlock` casts `data` with `AsLocalised::structure()`, hydrates from it, memoises per locale, clears per `Locales::codes()` and refuses a `block_type` that is not a `BaseBlock` subclass; `BaseBlock::getTranslated()` and `getTranslations()` are shims over `Localised` (default-locale fallback, plain values untouched, marked and bare locale maps accepted); `HasCallToActions` uses container mode and `Localised`, and its `itemLabel` no longer throws on marked state. First real test suite: 31 tests, SQLite.
+
+Deliberately not done yet (their own steps):
+- Remaining `app.locales` and `atelier.default_locale` readers (`BlockManager`, `ConfiguresTranslatableFields`, `LocaleSelector`, `translatable-indicator` view) go with steps 2, 3 and 4. The `default_locale` config key is removed once the last reader is gone (step 4).
+- `FaqsBlock`'s `itemLabel` and its `! empty($item['question'])` filter move with the FAQ container-mode change (step 2).
+- A registry of allowed block classes (steps 3 and 4). Hydration currently checks `is_subclass_of(BaseBlock)`.
+
+The branch is not runnable end to end until step 3: the admin still saves EAV rows while the front end now reads `data`.
+
+Open risk for step 5: a block with EAV rows and a null `data` renders empty. An app that deploys v3 code before running `atelier:migrate-to-json` would show empty blocks in between. Recommendation: step 5's EAV converter also serves as a read fallback while `data` is null, so the order of deploy and command does not matter. Stuart to confirm.
+
 ### 2. Alias and block schemas (Sat 19 to Sun 20)
 - Delete `ConfiguresTranslatableFields`. Register `Field::macro('translatable', fn () => $this->localised())` with a once-per-request deprecation log.
 - In-package blocks move to `->localised()` (21 sites). `->required()` now means required in the default locale only (was all locales, including hidden ones): document it.
