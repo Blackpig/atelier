@@ -41,13 +41,13 @@ class TextBlock extends BaseBlock
                         ->label('Title')
                         ->maxLength(255)
                         ->placeholder('Optional section title')
-                        ->translatable(),
+                        ->localised(),
 
                     TextInput::make('subtitle')
                         ->label('Subtitle')
                         ->maxLength(255)
                         ->placeholder('Optional section subtitle')
-                        ->translatable(),
+                        ->localised(),
 
                     RichEditor::make('content')
                         ->label('Content')
@@ -62,7 +62,7 @@ class TextBlock extends BaseBlock
                             'h3',
                         ])
                         ->placeholder('Your content here...')
-                        ->translatable(),
+                        ->localised(),
                 ])
                 ->collapsible(),
 
@@ -113,11 +113,6 @@ class TextBlock extends BaseBlock
             // Include common options
             ...static::getCommonOptionsSchema(),
         ];
-    }
-
-    public static function getTranslatableFields(): array
-    {
-        return ['title', 'content'];
     }
 
     public function render(): View

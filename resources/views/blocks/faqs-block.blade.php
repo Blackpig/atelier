@@ -16,7 +16,7 @@
 
     $blockIdentifier = 'atelier-' . $block::getBlockIdentifier();
     $fragmentId = $block->getFragmentId();
-    $faqPairs = array_filter($block->get('faqs', []), fn ($item) => ! empty($item['question']) && ! empty($item['answer']));
+    $faqPairs = $block->getValidFaqPairs();
 @endphp
 
 <section class="{{ $blockIdentifier }} {{ $block->getWrapperClasses() }}"

@@ -141,7 +141,7 @@ class {{className}} extends BaseBlock
                         ->label('Title')
                         ->maxLength(255)
                         ->placeholder('Enter a title')
-                        ->translatable(),  // Must be LAST
+                        ->localised(),
 
                     RichEditor::make('content')
                         ->label('Content')
@@ -153,7 +153,7 @@ class {{className}} extends BaseBlock
                             'orderedList',
                         ])
                         ->placeholder('Enter your content...')
-                        ->translatable(),  // Must be LAST
+                        ->localised(),
                 ])
                 ->collapsible(),
 
@@ -161,26 +161,6 @@ class {{className}} extends BaseBlock
             ...static::getCommonOptionsSchema(),
         ];
     }
-
-    /**
-     * Optional: Define translatable fields for frontend performance optimization.
-     *
-     * The admin panel automatically detects translatable fields by scanning the schema,
-     * so this method is not required. However, including it can improve frontend
-     * rendering performance by avoiding schema scanning on every page load.
-     *
-     * Only include this method if:
-     * - Your block is used frequently on high-traffic pages
-     * - You want to optimize frontend performance
-     * - Your translatable fields are stable and won't change often
-     *
-     * If omitted, the system will automatically scan the schema to determine
-     * which fields are translatable (both in admin and frontend).
-     */
-    // public static function getTranslatableFields(): array
-    // {
-    //     return ['title', 'content'];
-    // }
 
     public function render(): View
     {

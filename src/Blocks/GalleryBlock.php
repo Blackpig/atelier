@@ -44,7 +44,7 @@ class GalleryBlock extends BaseBlock
                         ->label('Title')
                         ->maxLength(255)
                         ->placeholder('Optional gallery title')
-                        ->translatable(),
+                        ->localised(),
 
                     RetouchMediaUpload::make('images')
                         ->label('Images')
@@ -118,11 +118,6 @@ class GalleryBlock extends BaseBlock
             // Include common options
             ...static::getCommonOptionsSchema(),
         ];
-    }
-
-    public static function getTranslatableFields(): array
-    {
-        return ['title'];
     }
 
     public function render(): View

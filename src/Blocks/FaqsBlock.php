@@ -4,6 +4,7 @@ namespace BlackpigCreatif\Atelier\Blocks;
 
 use BlackpigCreatif\Atelier\Abstracts\BaseBlock;
 use BlackpigCreatif\Sceau\Enums\SchemaType;
+use BlackpigCreatif\Truchement\Localised;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
@@ -52,10 +53,11 @@ class FaqsBlock extends BaseBlock
                         ])
                         ->reorderable()
                         ->collapsible()
-                        ->itemLabel(fn (?array $state): ?string => $state['question'] ?? null)
+                        ->itemLabel(fn (?array $state): ?string => filled($state['question'] ?? null) ? (string) Localised::make($state['question'])->in() : null)
                         ->addActionLabel('Add FAQ Item')
                         ->columnSpanFull()
-                        ->defaultItems(1),
+                        ->defaultItems(1)
+                        ->localised(),
                 ])
                 ->collapsible(),
 
@@ -91,17 +93,17 @@ class FaqsBlock extends BaseBlock
     }
 
     /**
-     * Return only complete Q&A pairs with non-empty question and answer.
+     * Complete Q&A pairs as plain strings in the block's locale, for the view and for structured data.
      *
      * @return array<int, array{question: string, answer: string}>
      */
-    protected function getValidFaqPairs(): array
+    public function getValidFaqPairs(): array
     {
-        return array_values(
-            array_filter(
-                $this->get('faqs', []),
-                fn (array $item): bool => ! empty($item['question']) && ! empty($item['answer'])
-            )
-        );
+        $pairs = array_map(fn (array $item): array => [
+            'question' => (string) Localised::make($item['question'] ?? null)->in($this->locale),
+            'answer' => (string) Localised::make($item['answer'] ?? null)->in($this->locale),
+        ], $this->get('faqs', []));
+
+        return array_values(array_filter($pairs, fn (array $pair): bool => $pair['question'] !== '' && $pair['answer'] !== ''));
     }
 }

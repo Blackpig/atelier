@@ -44,13 +44,13 @@ class TextWithTwoImagesBlock extends BaseBlock
                         ->label('Title')
                         ->maxLength(255)
                         ->placeholder('Section title (optional)')
-                        ->translatable(),
+                        ->localised(),
 
                     TextInput::make('subtitle')
                         ->label('Subtitle')
                         ->maxLength(255)
                         ->placeholder('Optional section subtitle')
-                        ->translatable(),
+                        ->localised(),
 
                     RichEditor::make('content')
                         ->label('Content')
@@ -64,19 +64,19 @@ class TextWithTwoImagesBlock extends BaseBlock
                             'h2',
                             'h3',
                         ])
-                        ->translatable(),
+                        ->localised(),
 
                     TextInput::make('image_1_caption')
                         ->label('First Image Caption')
                         ->maxLength(255)
                         ->placeholder('Optional caption')
-                        ->translatable(),
+                        ->localised(),
 
                     TextInput::make('image_2_caption')
                         ->label('Second Image Caption')
                         ->maxLength(255)
                         ->placeholder('Optional caption')
-                        ->translatable(),
+                        ->localised(),
                 ])
                 ->collapsible(),
 
@@ -162,11 +162,6 @@ class TextWithTwoImagesBlock extends BaseBlock
             // Include common options
             ...static::getCommonOptionsSchema(),
         ];
-    }
-
-    public static function getTranslatableFields(): array
-    {
-        return ['title', 'content', 'image_1_caption', 'image_2_caption'];
     }
 
     public function render(): View
