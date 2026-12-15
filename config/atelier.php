@@ -39,6 +39,18 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | File Disk
+    |--------------------------------------------------------------------------
+    |
+    | The disk block uploads are stored on. Files a block no longer uses are
+    | deleted from it after the save commits, unless another block still
+    | references them.
+    |
+    */
+    'disk' => 'public',
+
+    /*
+    |--------------------------------------------------------------------------
     | Block Registration
     |--------------------------------------------------------------------------
     |

@@ -75,6 +75,19 @@ class AtelierBlock extends Model
         return $query->orderBy('position')->orderBy('id');
     }
 
+    /**
+     * The stored data in Truchement's marked shape ({"_t": {...}} for translated values),
+     * which is what the block form and the BlockManager state hold.
+     *
+     * @return array<string, mixed>
+     */
+    public function getFormData(): array
+    {
+        $data = json_decode($this->getAttributes()['data'] ?? 'null', true);
+
+        return is_array($data) ? $data : [];
+    }
+
     protected function instance(): Attribute
     {
         return Attribute::make(

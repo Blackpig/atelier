@@ -2,17 +2,21 @@
 
 namespace BlackpigCreatif\Atelier\Forms\Components;
 
+use BlackpigCreatif\Atelier\Abstracts\BaseBlock;
 use BlackpigCreatif\Atelier\Abstracts\BaseBlockCollection;
 use BlackpigCreatif\Atelier\Models\AtelierBlock;
-use BlackpigCreatif\ChambreNoir\Services\ImageCleanupService;
+use BlackpigCreatif\Atelier\Support\BlockFileCleaner;
 use Closure;
 use Filament\Forms\Components\Field;
 use Filament\Resources\Pages\ViewRecord;
 use Filament\Support\Facades\FilamentIcon;
 use Illuminate\Contracts\Support\Htmlable;
-use Illuminate\Support\Collection;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Blade;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class BlockManager extends Field
 {
@@ -256,7 +260,7 @@ class BlockManager extends Field
                 ['icon' => $icon]
             );
         } catch (\Exception $e) {
-            \Log::warning('Failed to render heroicon', [
+            Log::warning('Failed to render heroicon', [
                 'icon' => $icon,
                 'error' => $e->getMessage(),
             ]);
@@ -408,812 +412,201 @@ class BlockManager extends Field
         return $this->addButtonLabel ?? __('Add Content Block');
     }
 
-    /**
-     * Setup the component
-     */
     protected function setUp(): void
     {
         parent::setUp();
 
-        // Set default state to empty array
         $this->default([]);
 
-        // Hydrate blocks from database
-        $this->afterStateHydrated(function (BlockManager $component, $state, $record) {
-            \Log::info('BlockManager: afterStateHydrated started', [
-                'has_record' => (bool) $record,
-                'record_id' => $record?->id,
-            ]);
-
-            // Auto-detect if we're on a ViewRecord page and disable editing
-            try {
-                $livewire = $component->getLivewire();
-                if ($livewire instanceof ViewRecord) {
-                    $component->editable(false);
-                    $component->deletable(false);
-                    $component->addable(false);
-                    $component->reorderable(false);
-                }
-            } catch (\Exception $e) {
-                // If we can't detect, continue with default behavior
+        $this->afterStateHydrated(function (BlockManager $component, ?Model $record): void {
+            if ($component->getLivewire() instanceof ViewRecord) {
+                $component->editable(false);
+                $component->deletable(false);
+                $component->addable(false);
+                $component->reorderable(false);
             }
 
             if (! $record || ! method_exists($record, 'blocks')) {
-                \Log::warning('BlockManager: Hydration stopped - no record or blocks method');
-
                 return;
             }
 
-            $blocks = $record->blocks()
-                ->ordered()
-                ->with('attributes')
-                ->get();
-
-            \Log::info('BlockManager: Loaded blocks from database', [
-                'blocks_count' => $blocks->count(),
-            ]);
-
-            if ($blocks->isEmpty()) {
-                $component->state([]);
-                \Log::info('BlockManager: No blocks found, setting empty state');
-
-                return;
-            }
-
-            $blockData = [];
-
-            foreach ($blocks as $block) {
-                $extractedData = $component->extractBlockAttributes($block);
-
-                // Include is_published in the data for form hydration
-                $extractedData['is_published'] = $block->is_published;
-
-                \Log::info('BlockManager: Extracted block data', [
-                    'block_id' => $block->id,
-                    'uuid' => $block->uuid,
-                    'type' => $block->block_type,
-                    'extracted_data_keys' => array_keys($extractedData),
-                    'extracted_data' => $extractedData,
-                ]);
-
-                $blockData[] = [
-                    'uuid' => $block->uuid,
-                    'type' => $block->block_type,
-                    'data' => $extractedData,
-                    'position' => $block->position,
-                    'is_published' => $block->is_published,
-                ];
-            }
-
-            \Log::info('BlockManager: Setting hydrated state', [
-                'total_blocks' => count($blockData),
-            ]);
-
-            $component->state($blockData);
+            $component->state($record->blocks()->get()->map(fn (AtelierBlock $block): array => [
+                'uuid' => $block->uuid,
+                'type' => $block->block_type,
+                'data' => [...$block->getFormData(), 'is_published' => $block->is_published],
+                'position' => $block->position,
+                'is_published' => $block->is_published,
+            ])->all());
         });
 
-        // Save blocks to database
-        $this->saveRelationshipsUsing(function ($component, $state) {
-            \Log::info('BlockManager: saveRelationshipsUsing started', [
-                'state_count' => count($state ?? []),
-                'state' => $state,
-            ]);
+        $this->rule(fn (BlockManager $component): Closure => function (string $attribute, mixed $value, Closure $fail) use ($component): void {
+            $error = $component->findStateError($value, $component->getRecord());
 
+            if ($error !== null) {
+                $fail($error);
+            }
+        });
+
+        $this->saveRelationshipsUsing(function (BlockManager $component, mixed $state): void {
             $record = $component->getRecord();
 
             if (! $record || ! method_exists($record, 'blocks')) {
-                \Log::warning('BlockManager: Record missing or no blocks() method', [
-                    'has_record' => (bool) $record,
-                    'record_class' => $record ? get_class($record) : null,
-                ]);
-
                 return;
             }
 
-            // Get current block UUIDs from state
-            $currentUuids = collect($state ?? [])->pluck('uuid')->filter()->toArray();
-
-            \Log::info('BlockManager: Current UUIDs', [
-                'current_uuids' => $currentUuids,
-            ]);
-
-            // Delete blocks that are no longer in state
-            $blocksToDelete = $record->blocks()->whereNotIn('uuid', $currentUuids)->get();
-
-            \Log::info('BlockManager: Deleting orphaned blocks', [
-                'count' => $blocksToDelete->count(),
-                'uuids' => $blocksToDelete->pluck('uuid')->toArray(),
-            ]);
-
-            $blocksToDelete->each(function ($block) {
-                // Delete all attributes first
-                $block->attributes()->delete();
-                // Delete the block
-                $block->delete();
-            });
-
-            // Create or update blocks
-            foreach ($state ?? [] as $index => $blockData) {
-                \Log::info('BlockManager: Processing block', [
-                    'index' => $index,
-                    'uuid' => $blockData['uuid'] ?? null,
-                    'type' => $blockData['type'] ?? null,
-                    'data_keys' => array_keys($blockData['data'] ?? []),
-                    'is_published_value' => $blockData['is_published'] ?? 'NOT SET',
-                    'full_block_data' => $blockData,
-                ]);
-
-                try {
-                    $block = $record->blocks()->updateOrCreate(
-                        ['uuid' => $blockData['uuid']],
-                        [
-                            'block_type' => $blockData['type'],
-                            'position' => $index,
-                            'is_published' => $blockData['is_published'] ?? true,
-                        ]
-                    );
-
-                    \Log::info('BlockManager: Block saved', [
-                        'block_id' => $block->id,
-                        'uuid' => $block->uuid,
-                        'was_recently_created' => $block->wasRecentlyCreated,
-                    ]);
-
-                    // Save block attributes
-                    $component->saveBlockAttributes($block, $blockData['data'] ?? [], $blockData['type']);
-
-                    \Log::info('BlockManager: Attributes saved for block', [
-                        'block_id' => $block->id,
-                        'attribute_count' => $block->attributes()->count(),
-                    ]);
-
-                } catch (\Exception $e) {
-                    \Log::error('BlockManager: Error saving block', [
-                        'uuid' => $blockData['uuid'] ?? null,
-                        'type' => $blockData['type'] ?? null,
-                        'error' => $e->getMessage(),
-                        'trace' => $e->getTraceAsString(),
-                    ]);
-
-                    throw $e;
-                }
-            }
-
-            \Log::info('BlockManager: saveRelationshipsUsing completed successfully');
+            $component->saveBlocks($record, $state);
         });
 
-        // Dehydrate - ensure state is always set before saving
         $this->dehydrated();
     }
 
     /**
-     * Extract attributes from a block model
+     * The state comes from the browser, so it is checked again here even though the form
+     * rule has already run: a type outside this manager, a malformed uuid or another
+     * record's uuid stops the whole save before anything is written.
      */
-    protected function extractBlockAttributes(AtelierBlock $block): array
+    public function saveBlocks(Model $record, mixed $state): void
     {
-        $blockClass = $block->block_type;
-
-        if (! class_exists($blockClass)) {
-            return [];
+        if (($error = $this->findStateError($state, $record)) !== null) {
+            throw ValidationException::withMessages([$this->getStatePath() => $error]);
         }
 
-        // Scan actual schema to determine which fields are currently translatable
-        // This ensures schema is source of truth, not hardcoded getTranslatableFields()
-        $schemaTranslatableFields = $this->getSchemaTranslatableFields($blockClass);
+        $blocks = array_values(array_map($this->normaliseBlock(...), $state ?? []));
+        $connection = $record->blocks()->getRelated()->getConnectionName();
 
-        \Log::info('🔍 Schema-based translatable fields', [
-            'block_class' => $blockClass,
-            'schema_translatable' => $schemaTranslatableFields,
-            'legacy_method' => $blockClass::getTranslatableFields(),
-        ]);
+        DB::connection($connection)->transaction(function () use ($record, $blocks, $connection): void {
+            [$kept, $removed] = $record->blocks()->get()
+                ->partition(fn (AtelierBlock $block): bool => in_array($block->uuid, array_column($blocks, 'uuid'), true));
 
-        $attributes = $block->attributes()->get();
-        $data = [];
+            // Model delete() so the observer clears the cache and removes the block's files.
+            $removed->each(fn (AtelierBlock $block): ?bool => $block->delete());
 
-        // Separate collection-based attributes from simple attributes
-        $collectionAttributes = $attributes->whereNotNull('collection_name');
-        $simpleAttributes = $attributes->whereNull('collection_name');
+            $before = [];
 
-        // Process simple (non-collection) attributes first
-        foreach ($simpleAttributes->groupBy('key') as $key => $attributeGroup) {
-            // Check if field is CURRENTLY marked as translatable in schema
-            $isCurrentlyTranslatable = in_array($key, $schemaTranslatableFields);
+            foreach ($kept as $block) {
+                $before += BlockFileCleaner::files($block->data);
+            }
 
-            // Check if data HAS locale stamps (was translatable at some point)
-            $hasLocaleStamps = $attributeGroup->whereNotNull('locale')->isNotEmpty();
+            $after = [];
 
-            if ($isCurrentlyTranslatable && $hasLocaleStamps) {
-                // Case 1: Field IS translatable AND has locale data → return as locale-keyed array
-                $translations = [];
+            foreach ($blocks as $position => $block) {
+                $saved = $record->blocks()->updateOrCreate(
+                    ['uuid' => $block['uuid']],
+                    [
+                        'block_type' => $block['type'],
+                        'position' => $position,
+                        'is_published' => $block['is_published'],
+                        'data' => $block['data'],
+                    ],
+                );
 
-                foreach ($attributeGroup as $attr) {
-                    if ($attr->locale) {
-                        $translations[$attr->locale] = $attr->getCastedValue();
-                    }
-                }
+                $after += BlockFileCleaner::files($saved->data);
+            }
 
-                $data[$key] = $translations;
-            } elseif ($isCurrentlyTranslatable && ! $hasLocaleStamps) {
-                // Case 4: Field IS translatable NOW but has NO locale stamps (was non-translatable)
-                // Wrap plain value in current locale array
-                $firstAttr = $attributeGroup->first();
-                $currentLocale = app()->getLocale();
+            BlockFileCleaner::deleteAfterCommit(BlockFileCleaner::removed($before, $after), $connection);
+        });
+    }
 
-                $data[$key] = $firstAttr ? [$currentLocale => $firstAttr->getCastedValue()] : [];
+    public function findStateError(mixed $state, ?Model $record): ?string
+    {
+        if ($state === null) {
+            return null;
+        }
 
-                \Log::info('📝 Case 4: Wrapping non-locale data in current locale', [
-                    'key' => $key,
-                    'original_value' => $firstAttr?->getCastedValue(),
-                    'wrapped_value' => $data[$key],
-                ]);
-            } elseif (! $isCurrentlyTranslatable && $hasLocaleStamps) {
-                // Case 2: Field is NOT CURRENTLY translatable but DB has locale stamps
-                // Extract only current locale's value as plain string
-                $currentLocale = app()->getLocale();
-                $defaultLocale = config('atelier.default_locale', 'en');
+        if (! is_array($state) || ! array_is_list($state)) {
+            return __('The blocks could not be saved: the block list is malformed.');
+        }
 
-                // Try current locale first, then default locale, then first available
-                $currentLocaleAttr = $attributeGroup->where('locale', $currentLocale)->first();
-                $defaultLocaleAttr = $attributeGroup->where('locale', $defaultLocale)->first();
-                $firstAttr = $attributeGroup->first();
+        $uuids = [];
 
-                $data[$key] = ($currentLocaleAttr ?? $defaultLocaleAttr ?? $firstAttr)?->getCastedValue();
+        foreach ($state as $block) {
+            if (! is_array($block) || ! is_string($block['uuid'] ?? null) || ! Str::isUuid($block['uuid'])) {
+                return __('The blocks could not be saved: a block has no valid identifier.');
+            }
 
-                \Log::info('📝 Case 2: Extracting locale value as plain string', [
-                    'key' => $key,
-                    'extracted_value' => $data[$key],
-                    'current_locale' => $currentLocale,
-                    'had_current_locale' => $currentLocaleAttr !== null,
-                ]);
-            } else {
-                // Case 3: Non-translatable field with no locale stamps - just the value
-                $firstAttr = $attributeGroup->first();
-                $data[$key] = $firstAttr ? $firstAttr->getCastedValue() : null;
+            if (isset($block['data']) && ! is_array($block['data'])) {
+                return __('The blocks could not be saved: a block has malformed data.');
+            }
+
+            $uuids[] = $block['uuid'];
+        }
+
+        if (count($uuids) !== count(array_unique($uuids))) {
+            return __('The blocks could not be saved: two blocks share an identifier.');
+        }
+
+        $existing = $this->existingBlockTypes($record, $uuids);
+
+        if ($existing === null) {
+            return __('The blocks could not be saved: a block belongs to another record.');
+        }
+
+        foreach ($state as $block) {
+            $type = $block['type'] ?? null;
+
+            if (! is_string($type) || ! $this->isAllowedBlockType($type, $existing[$block['uuid']] ?? null)) {
+                return __('The blocks could not be saved: a block type is not available here.');
             }
         }
 
-        // Process collection-based attributes (Repeater fields)
-        // Group by collection_name to find all repeater fields
-        $collectionNames = $collectionAttributes->pluck('collection_name')->unique();
-
-        foreach ($collectionNames as $collectionName) {
-            $collectionAttrs = $collectionAttributes->where('collection_name', $collectionName);
-            if ($collectionAttrs->isNotEmpty()) {
-                $data[$collectionName] = $this->extractRepeaterCollection($collectionAttrs);
-            }
-        }
-
-        return $data;
+        return null;
     }
 
     /**
-     * Scan block schema to find which fields are currently marked as translatable
-     * This makes the schema the source of truth, not getTranslatableFields()
+     * Block types already stored for these uuids, or null when a uuid is taken by a block of
+     * another record (uuids are unique across the table).
      *
-     * @return array<int, string>
+     * @param  array<int, string>  $uuids
+     * @return array<string, string>|null
      */
-    protected function getSchemaTranslatableFields(string $blockClass): array
+    protected function existingBlockTypes(?Model $record, array $uuids): ?array
     {
-        if (! class_exists($blockClass) || ! method_exists($blockClass, 'getSchema')) {
-            return [];
+        $types = [];
+
+        foreach (AtelierBlock::query()->whereIn('uuid', $uuids)->get() as $block) {
+            $ownedByRecord = $record !== null
+                && $block->blockable_type === $record->getMorphClass()
+                && (string) $block->blockable_id === (string) $record->getKey();
+
+            if (! $ownedByRecord) {
+                return null;
+            }
+
+            $types[$block->uuid] = $block->block_type;
         }
 
-        $schema = $blockClass::getSchema();
-        $translatableFields = [];
-
-        $this->scanSchemaForTranslatableFields($schema, $translatableFields);
-
-        return $translatableFields;
+        return $types;
     }
 
-    /**
-     * Recursively scan schema components to find translatable fields
-     *
-     * Fields created with ->translatable() macro are Groups containing locale-specific fields
-     * like "headline.en", "headline.fr". We detect these patterns to find translatable fields.
-     */
-    protected function scanSchemaForTranslatableFields(array $components, array &$translatableFields): void
+    // A stored block keeps its type even if this manager no longer offers it, so editing a page
+    // never fails because a block class was dropped from a collection. New types must be offered.
+    protected function isAllowedBlockType(string $type, ?string $storedType): bool
     {
-        foreach ($components as $component) {
-            if (! is_object($component)) {
-                continue;
-            }
-
-            // Try to get name/statePath using reflection to avoid container initialization
-            $name = null;
-
-            // Try to get statePath property (for Form fields)
-            if (property_exists($component, 'statePath')) {
-                try {
-                    $reflection = new \ReflectionProperty($component, 'statePath');
-                    $reflection->setAccessible(true);
-                    $name = $reflection->getValue($component);
-                } catch (\Exception $e) {
-                    // Continue
-                }
-            }
-
-            // Try to get name property (for Schema components)
-            if (! $name && property_exists($component, 'name')) {
-                try {
-                    $reflection = new \ReflectionProperty($component, 'name');
-                    $reflection->setAccessible(true);
-                    $name = $reflection->getValue($component);
-                } catch (\Exception $e) {
-                    // Continue
-                }
-            }
-
-            // Check if name matches translatable pattern: fieldname.locale (e.g. "headline.en")
-            if ($name && preg_match('/^(.+)\.([a-z]{2})(_[A-Z]{2})?$/', $name, $matches)) {
-                $baseFieldName = $matches[1];
-
-                // Add base field name if not already added
-                if (! in_array($baseFieldName, $translatableFields)) {
-                    $translatableFields[] = $baseFieldName;
-                }
-            }
-
-            // Recursively scan child components
-            if (property_exists($component, 'childComponents')) {
-                try {
-                    $reflection = new \ReflectionProperty($component, 'childComponents');
-                    $reflection->setAccessible(true);
-                    $childComponents = $reflection->getValue($component);
-
-                    if (is_array($childComponents)) {
-                        foreach ($childComponents as $children) {
-                            if (is_array($children)) {
-                                $this->scanSchemaForTranslatableFields($children, $translatableFields);
-                            }
-                        }
-                    }
-                } catch (\Exception $e) {
-                    // Continue if we can't access the property
-                }
-            }
-        }
-    }
-
-    /**
-     * Detect if a data key is a repeater field by analyzing structure
-     *
-     * @param  mixed  $value
-     */
-    protected function isRepeaterData($value): bool
-    {
-        // Must be an array
-        if (! is_array($value) || empty($value)) {
+        if (! class_exists($type) || ! is_subclass_of($type, BaseBlock::class)) {
             return false;
         }
 
-        // Check if it's a numeric-indexed array of associative arrays
-        // This is the signature of repeater data
-        $isNumericKeys = array_keys($value) === range(0, count($value) - 1);
-
-        if (! $isNumericKeys) {
-            return false;
-        }
-
-        // Check first item - should be an associative array
-        $firstItem = reset($value);
-
-        return is_array($firstItem) && ! empty($firstItem) && array_keys($firstItem) !== range(0, count($firstItem) - 1);
+        return $type === $storedType || in_array($type, $this->getBlockClasses(), true);
     }
 
     /**
-     * Detect which fields within repeater items are translatable
-     *
-     * @param  array  $items  Repeater items
-     * @return array<int, string>
+     * @param  array<string, mixed>  $block
+     * @return array{uuid: string, type: string, is_published: bool, data: array<string, mixed>}
      */
-    protected function getRepeaterTranslatableFieldsFromData(array $items): array
+    protected function normaliseBlock(array $block): array
     {
-        $translatableFields = [];
+        $data = $block['data'] ?? [];
 
-        if (empty($items)) {
-            return $translatableFields;
-        }
-
-        // Analyze first item to find translatable fields
-        $firstItem = reset($items);
-
-        foreach ($firstItem as $key => $value) {
-            // If value is a locale-keyed array, it's translatable
-            if ($this->isLocaleKeyedArray($value)) {
-                $translatableFields[] = $key;
-            }
-        }
-
-        return $translatableFields;
-    }
-
-    /**
-     * Extract and reconstruct repeater collection from EAV rows
-     *
-     * @param  Collection  $attributes
-     */
-    protected function extractRepeaterCollection($attributes): array
-    {
-        $items = [];
-
-        // Group by collection_index (each represents one repeater item)
-        $groupedByIndex = $attributes->groupBy('collection_index');
-
-        foreach ($groupedByIndex as $index => $itemAttrs) {
-            $item = [];
-
-            // Group attributes within this item by key
-            foreach ($itemAttrs->groupBy('key') as $key => $keyAttrs) {
-                // Check if this field has multiple locales (translatable)
-                $hasMultipleLocales = $keyAttrs->whereNotNull('locale')->count() > 1 ||
-                                      ($keyAttrs->whereNotNull('locale')->count() === 1 && $keyAttrs->first()->translatable);
-
-                if ($hasMultipleLocales || $keyAttrs->first()->translatable) {
-                    // Build locale array for translatable fields
-                    $item[$key] = [];
-                    foreach ($keyAttrs as $attr) {
-                        if ($attr->locale) {
-                            $item[$key][$attr->locale] = $attr->getCastedValue();
-                        }
-                    }
-                } else {
-                    // Single value for non-translatable fields
-                    $item[$key] = $keyAttrs->first()->getCastedValue();
-                }
-            }
-
-            $items[$index] = $item;
-        }
-
-        // Sort by index and reindex array
-        ksort($items);
-
-        return array_values($items);
-    }
-
-    /**
-     * Static wrapper for saving block attributes (for use in Resource pages)
-     */
-    public static function saveBlockAttributesStatic(AtelierBlock $block, array $data, string $blockType): void
-    {
-        $instance = new static('dummy');
-        $instance->saveBlockAttributes($block, $data, $blockType);
-    }
-
-    /**
-     * Save block attributes to database
-     */
-    protected function saveBlockAttributes(AtelierBlock $block, array $data, string $blockType): void
-    {
-        \Log::info('BlockManager: saveBlockAttributes started', [
-            'block_id' => $block->id,
-            'block_type' => $blockType,
-            'data_keys' => array_keys($data),
-            'data' => $data,
-        ]);
-
-        if (! class_exists($blockType)) {
-            \Log::error('BlockManager: Block type class not found', [
-                'block_type' => $blockType,
-            ]);
-
-            return;
-        }
-
-        // Use schema scanning to determine translatable fields (source of truth)
-        // Falls back to getTranslatableFields() if schema scanning fails
-        $schemaTranslatableFields = $this->getSchemaTranslatableFields($blockType);
-        $legacyTranslatableFields = method_exists($blockType, 'getTranslatableFields')
-            ? $blockType::getTranslatableFields()
-            : [];
-
-        // Prefer schema-based, fallback to legacy method
-        $translatableFields = ! empty($schemaTranslatableFields)
-            ? $schemaTranslatableFields
-            : $legacyTranslatableFields;
-
-        \Log::info('BlockManager: Translatable fields for saving', [
-            'schema_based' => $schemaTranslatableFields,
-            'legacy_method' => $legacyTranslatableFields,
-            'using' => $translatableFields,
-        ]);
-
-        // Clean up ChambreNoir image files before deleting attributes
-        // ONLY clean up images that are being replaced or removed (not recreated with same data)
-        $oldAttributes = $block->attributes()->get();
-
-        if (class_exists(ImageCleanupService::class)) {
-            $cleanupService = app(ImageCleanupService::class);
-            $cleanedCount = 0;
-
-            foreach ($oldAttributes as $attribute) {
-                // Check if this is a ChambreNoir image
-                if (! is_string($attribute->value)) {
-                    continue;
-                }
-
-                $oldImageData = json_decode($attribute->value, true);
-                if (! is_array($oldImageData) || ! isset($oldImageData['original'])) {
-                    continue;
-                }
-
-                // Check if new data has the SAME image (by comparing 'original' path)
-                $newValue = $data[$attribute->key] ?? null;
-                $newImageData = is_array($newValue) ? $newValue : null;
-
-                // If new data has the same original file, DON'T clean up
-                if ($newImageData && isset($newImageData['original']) &&
-                    $newImageData['original'] === $oldImageData['original']) {
-                    \Log::debug('BlockManager: Preserving unchanged image', [
-                        'block_id' => $block->id,
-                        'key' => $attribute->key,
-                        'original' => $oldImageData['original'],
-                    ]);
-
-                    continue;
-                }
-
-                // Image is being replaced or removed - clean it up
-                $success = $cleanupService->cleanupSingleImage($oldImageData, 'public', [
-                    'block_id' => $block->id,
-                    'key' => $attribute->key,
-                ]);
-
-                if ($success) {
-                    $cleanedCount++;
-                }
-            }
-
-            if ($cleanedCount > 0) {
-                \Log::debug('BlockManager: Cleaned up ChambreNoir images', [
-                    'block_id' => $block->id,
-                    'images_cleaned' => $cleanedCount,
-                ]);
-            }
-        }
-
-        // Delete existing attributes
-        $deletedCount = $block->attributes()->count();
-        $block->attributes()->delete();
-
-        \Log::info('BlockManager: Deleted existing attributes', [
-            'count' => $deletedCount,
-        ]);
-
-        $sortOrder = 0;
-        $defaultLocale = config('atelier.default_locale', 'en');
-        $createdAttributesCount = 0;
-
-        foreach ($data as $key => $value) {
-            // Skip is_published - it's a model field, not an attribute
-            if ($key === 'is_published') {
-                continue;
-            }
-
-            // Skip if value is null or empty string
-            if ($value === null || $value === '') {
-                \Log::debug('BlockManager: Skipping null/empty value', [
-                    'key' => $key,
-                ]);
-
-                continue;
-            }
-
-            // Check if this is a Repeater field by data structure
-            if ($this->isRepeaterData($value)) {
-                \Log::debug('BlockManager: Processing repeater field', [
-                    'key' => $key,
-                    'items_count' => is_array($value) ? count($value) : 0,
-                ]);
-
-                $count = $this->saveRepeaterCollection($block, $key, $value, $sortOrder);
-                $createdAttributesCount += $count;
-
-                continue;
-            }
-
-            if (in_array($key, $translatableFields)) {
-                // Translatable field - MUST be saved with locale keys
-                // If value is not an array, wrap it in default locale
-                if (! is_array($value)) {
-                    $value = [$defaultLocale => $value];
-                } elseif (! empty($value) && ! $this->isLocaleKeyedArray($value)) {
-                    // It's an array but not locale-keyed, wrap in default locale
-                    $value = [$defaultLocale => $value];
-                }
-
-                // Create one attribute per locale
-                foreach ($value as $locale => $localeValue) {
-                    if ($localeValue !== null && $localeValue !== '') {
-                        $this->createAttribute($block, $key, $localeValue, $locale, true, $sortOrder++);
-                        $createdAttributesCount++;
-                    }
-                }
-            } else {
-                // Non-translatable field - single attribute without locale
-                \Log::debug('BlockManager: Processing non-translatable field', [
-                    'key' => $key,
-                    'value_type' => gettype($value),
-                ]);
-
-                $this->createAttribute($block, $key, $value, null, false, $sortOrder++);
-                $createdAttributesCount++;
-            }
-        }
-
-        \Log::info('BlockManager: saveBlockAttributes completed', [
-            'block_id' => $block->id,
-            'created_attributes' => $createdAttributesCount,
-            'final_attribute_count' => $block->attributes()->count(),
-        ]);
-
-        // Clear block cache
-        $block->clearCache();
-    }
-
-    /**
-     * Save repeater collection as EAV rows
-     *
-     * @return int Number of attributes created
-     */
-    protected function saveRepeaterCollection(
-        AtelierBlock $block,
-        string $collectionName,
-        array $items,
-        int &$sortOrder
-    ): int {
-        $translatableFields = $this->getRepeaterTranslatableFieldsFromData($items);
-        $createdCount = 0;
-
-        \Log::info('BlockManager: saveRepeaterCollection started', [
-            'collection_name' => $collectionName,
-            'items_count' => count($items),
-            'translatable_fields' => $translatableFields,
-        ]);
-
-        foreach ($items as $index => $item) {
-            foreach ($item as $fieldKey => $fieldValue) {
-                // Skip null/empty values
-                if ($fieldValue === null || $fieldValue === '') {
-                    continue;
-                }
-
-                if (in_array($fieldKey, $translatableFields)) {
-                    // Translatable field - create one attribute per locale
-                    if (is_array($fieldValue)) {
-                        foreach ($fieldValue as $locale => $localeValue) {
-                            if ($localeValue !== null && $localeValue !== '') {
-                                $this->createAttribute(
-                                    block: $block,
-                                    key: $fieldKey,
-                                    value: $localeValue,
-                                    locale: $locale,
-                                    translatable: true,
-                                    sortOrder: $sortOrder++,
-                                    collectionName: $collectionName,
-                                    collectionIndex: $index
-                                );
-                                $createdCount++;
-                            }
-                        }
-                    }
-                } else {
-                    // Non-translatable field
-                    $this->createAttribute(
-                        block: $block,
-                        key: $fieldKey,
-                        value: $fieldValue,
-                        locale: null,
-                        translatable: false,
-                        sortOrder: $sortOrder++,
-                        collectionName: $collectionName,
-                        collectionIndex: $index
-                    );
-                    $createdCount++;
-                }
-            }
-        }
-
-        \Log::info('BlockManager: saveRepeaterCollection completed', [
-            'collection_name' => $collectionName,
-            'created_attributes' => $createdCount,
-        ]);
-
-        return $createdCount;
-    }
-
-    /**
-     * Check if an array is locale-keyed (has locale codes as keys)
-     */
-    protected function isLocaleKeyedArray($value): bool
-    {
-        if (! is_array($value) || empty($value)) {
-            return false;
-        }
-
-        $availableLocales = array_keys(config('app.locales', ['en' => 'English']));
-
-        // Check if all keys are valid locale codes
-        foreach (array_keys($value) as $key) {
-            if (! in_array($key, $availableLocales)) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    /**
-     * Create a single attribute
-     */
-    protected function createAttribute(
-        AtelierBlock $block,
-        string $key,
-        mixed $value,
-        ?string $locale,
-        bool $translatable,
-        int $sortOrder,
-        ?string $collectionName = null,
-        ?int $collectionIndex = null
-    ): void {
-        // Determine type
-        $type = match (true) {
-            is_int($value) => 'integer',
-            is_float($value) => 'float',
-            is_bool($value) => 'boolean',
-            is_array($value) => 'array',
-            default => 'string',
-        };
-
-        // Convert arrays to JSON
-        $originalValue = $value;
-        if (is_array($value)) {
-            $value = json_encode($value);
-        }
-
-        // Convert booleans to string
-        if (is_bool($value)) {
-            $value = $value ? '1' : '0';
-        }
-
-        try {
-            $attribute = $block->attributes()->create([
-                'key' => $key,
-                'value' => (string) $value,
-                'type' => $type,
-                'locale' => $locale,
-                'translatable' => $translatable,
-                'sort_order' => $sortOrder,
-                'collection_name' => $collectionName,
-                'collection_index' => $collectionIndex,
-            ]);
-
-            \Log::debug('BlockManager: Attribute created', [
-                'attribute_id' => $attribute->id,
-                'key' => $key,
-                'type' => $type,
-                'locale' => $locale,
-                'translatable' => $translatable,
-                'collection_name' => $collectionName,
-                'collection_index' => $collectionIndex,
-                'value_length' => strlen($value),
-            ]);
-
-        } catch (\Exception $e) {
-            \Log::error('BlockManager: Failed to create attribute', [
-                'block_id' => $block->id,
-                'key' => $key,
-                'type' => $type,
-                'locale' => $locale,
-                'collection_name' => $collectionName,
-                'collection_index' => $collectionIndex,
-                'error' => $e->getMessage(),
-                'trace' => $e->getTraceAsString(),
-            ]);
-
-            throw $e;
-        }
+        return [
+            'uuid' => $block['uuid'],
+            'type' => $block['type'],
+            'is_published' => (bool) ($block['is_published'] ?? $data['is_published'] ?? true),
+            'data' => array_filter(
+                $data,
+                fn (string | int $key): bool => $key !== 'is_published' && ! str_starts_with((string) $key, '_'),
+                ARRAY_FILTER_USE_KEY,
+            ),
+        ];
     }
 
     /**

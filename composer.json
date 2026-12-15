@@ -63,10 +63,7 @@
     "laravel": {
       "providers": [
         "BlackpigCreatif\\Atelier\\AtelierServiceProvider"
-      ],
-      "aliases": {
-        "Atelier": "BlackpigCreatif\\Atelier\\Facades\\Atelier"
-      }
+      ]
     }
   },
   "minimum-stability": "stable",
