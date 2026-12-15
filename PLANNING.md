@@ -128,6 +128,22 @@ Signature: `atelier:migrate-to-json {--dry-run} {--execute} {--block=} {--force}
 ### 8. Release (Tue 22 to Wed 23)
 After Truchement 1.0.0 is public: swap path repos for `^1.0`, run `/bpc-package-release` for Atelier 3.0.0 and 2.1.2, and CN 3.0.0 with the guard. Update `~/.claude/backlog.md`.
 
+## Handoff (2026-12-15, end of step 2)
+
+State: steps 0, 1 and 2 are done and pushed on `v3` (latest `d19b4aa`). Next is step 3. Atelier PR #18 (2.x) and Sceau PR #13 are merged, Truchement PRs #5 and #6 and CN PRs #12 and #13 are merged. Tags (Atelier 2.1.2, Sceau 2.0.3, Truchement 1.0.0, CN 3.0.0) wait for Stuart, in that dependency order, at step 8.
+
+Environment:
+- Atelier `v3` uses symlinked path repos `../chambre-noir` (pinned 3.0.0), `../truchement` (1.0.0) and, dev only, `../sceau` (2.0.3). Keep those checkouts on `main`. `vendor/bin/pest` (53 tests, SQLite) and `vendor/bin/pint --dirty` run from the repo root.
+- PK worktree: `~/Clients/Sites/paulakoning-atelier-v3`, branch `atelier-v3`, https://paulakoning-atelier-v3.test, DB copy `__paula_koning_atelier_v3__`, Claude admin user (`claude@blackpig.eu` / `password`, copy only). It runs Atelier 2.1.2 from a vendor copy and has uncommitted `composer.json` and `composer.lock` changes (path repos for the local checkouts). Never touch `~/Clients/Sites/paulakoning`. Its dev DB may not match production; Stuart is arranging a production dump for the migration rehearsal.
+- Local branch `spike/truchement` (worktree `/tmp/atelier-spike`, may vanish; the branch stays in the repo) holds the throwaway spike tests. The modal tests (container mode with an upload sibling, the RichEditor walk, `method_exists` skipping forwarded methods) are to be ported into real tests in step 4.
+
+Step 3 starting points (read the spike results and step 1 and 2 progress above first):
+- `src/Forms/Components/BlockManager.php` (1,242 lines): `setUp()` has the `afterStateHydrated` and `saveRelationshipsUsing` hooks. Everything EAV (`extractBlockAttributes`, `saveBlockAttributes`, `saveRepeaterCollection`, `createAttribute`, `isRepeaterData`, both schema scanners, `saveBlockAttributesStatic`, `isLocaleKeyedArray`) is replaced by `data`. Check what in `resources/views/forms/components/block-manager.blade.php` and the Alpine side assumes locale-keyed data before changing the state shape.
+- `src/Observers/AtelierBlockObserver.php` deletes nothing today (attributes are deleted before the block, so it finds no files). `ChambreNoir\Services\ImageCleanupService::cleanupSingleImage($imageData, $disk, $context)` is the existing cleaner for ChambreNoir image arrays (they carry an `original` key).
+- 33 `Log::info/debug` calls with block content are in `BlockManager` and `BlockFormModal`; `BlockFormModal`'s are step 4.
+- Verify nothing references `CustomBuilder`, the `Atelier` facade alias, `registerGlobalBlockConfigurations` or `AtelierPlugin::blocks()` (check PK and CN as well) before deleting them.
+- Add tests as listed in step 7 for save atomicity (a failing second block leaves the first intact), orphan deletion and gallery image cleanup, and file deletes happening only after commit.
+
 ## Out of scope for v3
 
 Block registry (`Atelier::registerBlock()`), `HasStructuredData` and the Sceau cycle, moving `GalleriesBlock` into Atelier, `ImageSourceDiscoverer`, a scheduled orphan prune, the rest of the BlockManager slimming. All go in the backlog.
