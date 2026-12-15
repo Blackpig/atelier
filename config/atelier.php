@@ -5,17 +5,6 @@ use BlackpigCreatif\Atelier\Blocks\VideoBlock;
 return [
     /*
     |--------------------------------------------------------------------------
-    | Locales
-    |--------------------------------------------------------------------------
-    |
-    | No Longer used in the config file, use the app.locales config instead.
-    |
-    */
-
-    'default_locale' => 'en',
-
-    /*
-    |--------------------------------------------------------------------------
     | Block Form Modal
     |--------------------------------------------------------------------------
     |
@@ -36,6 +25,19 @@ return [
     |
     */
     'table_prefix' => 'atelier_',
+
+    /*
+    |--------------------------------------------------------------------------
+    | Configurable Methods
+    |--------------------------------------------------------------------------
+    |
+    | Extra field methods a per-resource configureField() or configureBlock()
+    | may call, on top of BlockFieldConfig::CONFIGURABLE_METHODS. Values must
+    | be scalars or arrays. Storage methods (disk, directory, visibility,
+    | acceptedFileTypes) are always refused. Locales come from Truchement.
+    |
+    */
+    'configurable_methods' => [],
 
     /*
     |--------------------------------------------------------------------------

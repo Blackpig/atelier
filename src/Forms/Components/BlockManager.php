@@ -5,6 +5,7 @@ namespace BlackpigCreatif\Atelier\Forms\Components;
 use BlackpigCreatif\Atelier\Abstracts\BaseBlock;
 use BlackpigCreatif\Atelier\Abstracts\BaseBlockCollection;
 use BlackpigCreatif\Atelier\Models\AtelierBlock;
+use BlackpigCreatif\Atelier\Support\BlockFieldConfig;
 use BlackpigCreatif\Atelier\Support\BlockFileCleaner;
 use Closure;
 use Filament\Forms\Components\Field;
@@ -149,37 +150,26 @@ class BlockManager extends Field
     }
 
     /**
-     * Get field configurations formatted for frontend
+     * Per-resource field configurations by block class, passed to this manager's modal at mount.
+     * Schema modifier closures cannot be serialised into the modal and are dropped.
      *
-     * Returns configurations nested by block class:
-     * [
-     *   'App\Blocks\HeroBlock' => ['ctas' => ['maxItems' => 2]],
-     *   'App\Blocks\TextBlock' => ['heading' => ['maxLength' => 100]]
-     * ]
+     * @return array<string, array<string, array<string, mixed>>>
      */
     public function getFieldConfigurations(): array
     {
         $nested = [];
 
         foreach ($this->fieldConfigurations as $key => $config) {
-            // Skip schema modifiers - they can't be serialized to frontend
-            if (str_contains($key, '::__schema_modifier__')) {
+            if (str_ends_with($key, '::__schema_modifier__') || ! is_array($config)) {
                 continue;
             }
 
-            // Key format: "BlockClass::fieldName"
-            if (str_contains($key, '::')) {
-                [$blockClass, $fieldName] = explode('::', $key, 2);
+            [$blockClass, $fieldName] = explode('::', $key, 2);
 
-                if (! isset($nested[$blockClass])) {
-                    $nested[$blockClass] = [];
-                }
-
-                $nested[$blockClass][$fieldName] = $config;
-            }
+            $nested[$blockClass][$fieldName] = $config;
         }
 
-        return $nested;
+        return array_filter(array_map(BlockFieldConfig::sanitise(...), $nested));
     }
 
     /**

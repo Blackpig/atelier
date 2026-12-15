@@ -25,8 +25,9 @@
                 </div>
             </x-slot>
         @else
-            {{-- Form Mode --}}
-            <livewire:atelier-locale-selector :key="'block-locale-selector'" />
+            <div class="mb-4 flex justify-end">
+                <x-truchement::locale-switcher />
+            </div>
 
             {{ $this->form }}
 

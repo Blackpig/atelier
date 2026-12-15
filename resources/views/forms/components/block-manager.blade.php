@@ -21,7 +21,11 @@
 >
     {{-- Render modal - wire:ignore prevents re-render during parent updates --}}
     <div wire:ignore>
-        @livewire(\BlackpigCreatif\Atelier\Livewire\BlockFormModal::class, [], key($modalKey))
+        @livewire(\BlackpigCreatif\Atelier\Livewire\BlockFormModal::class, [
+            'componentStatePath' => $statePath,
+            'blockClasses' => $blockClasses,
+            'fieldConfigurations' => $fieldConfigurations,
+        ], key($modalKey))
     </div>
 
     <div
@@ -29,7 +33,6 @@
             statePath: @js($statePath),
             blockClasses: @js($blockClasses),
             blockMetadata: @js($blockMetadata),
-            fieldConfigurations: @js($fieldConfigurations),
             backgroundOptions: @js($backgroundOptions),
             dividerOptions: @js($dividerOptions),
             showTypeSelector: false,
@@ -196,7 +199,6 @@
                     blockType: blockType,
                     uuid: null,
                     data: {},
-                    fieldConfigurations: this.fieldConfigurations[blockType] || {}
                 });
             },
 
@@ -220,7 +222,6 @@
                     blockType: block.type,
                     uuid: block.uuid,
                     data: data,
-                    fieldConfigurations: this.fieldConfigurations[block.type] || {}
                 });
             },
 
@@ -303,6 +304,7 @@
 
                 // Dispatch to BlockFormModal in preview mode
                 Livewire.dispatch('openBlockPreview', {
+                    componentStatePath: this.statePath,
                     blockType: block.type,
                     data: block.data || {}
                 });

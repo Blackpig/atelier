@@ -32,6 +32,17 @@ class CarouselBlock extends BaseBlock
         return 'atelier.icons.carousel';
     }
 
+    public static function getPreviewDefaults(): array
+    {
+        return [
+            'height' => 'h-96',
+            'aspect_ratio' => 'aspect-auto',
+            'autoplay' => false,
+            'show_dots' => true,
+            'show_arrows' => true,
+        ];
+    }
+
     public static function getSchema(): array
     {
         return [

@@ -121,6 +121,21 @@ Differences from the plan and notes for later steps:
 - Residual risk, documented: `->blocks([...])` restrictions on a single BlockManager are not enforced server-side. Panel auth only.
 - Move the preview defaults table into the blocks.
 
+#### Step 4 progress (2026-12-15)
+Done: each BlockManager renders its own `BlockFormModal` and hands it, at mount, its state path, the block classes it offers and its per-resource field configurations. Those, plus `blockType` and `uuid`, are `#[Locked]`. `open()` and `openPreview()` answer only the event naming their own state path (the event is global, so two managers on one page both used to open), and refuse a type the manager does not offer, a non-`BaseBlock` class and a malformed uuid, with a notification. Field configurations sent with the open event are ignored. `LocaleSelector`, its view, the `atelier.current_locale` session key, the unused `translatable-indicator` component and the `default_locale` config key are gone; the modal uses `<x-truchement::locale-switcher />`. `save()` lets validation errors reach the fields (it used to catch them and show a toast). No `Log::info`/`Log::debug` left in `src`; an arch test enforces it, plus no `dd`/`dump`/`ray`. 115 tests, including the ported spike checks.
+
+How configuration is applied: per-resource configs go through `BlockFieldConfig::sanitise()` (in `BlockManager::getFieldConfigurations()` and again in the modal): only `BlockFieldConfig::CONFIGURABLE_METHODS` plus `config('atelier.configurable_methods')`, values scalars, null or arrays of them. `disk`, `directory`, `visibility`, `acceptedFileTypes`, the filename and storage callbacks and `preset` are refused even if an app adds them. Global `BlockConfigurator` configs are trusted PHP and are not filtered: PK, LFA and Notoriety rely on `attribution`, `attributionRequired` and `preset` there, and no client app uses per-resource configs. Methods are checked with `BlockFieldConfig::supportsMethod()`, which also looks at a `LocalisedSwitcher`'s first clone, instead of `is_callable` (true for every name on a `__call` object, so a typo in a config would throw instead of being skipped as before).
+
+Differences from the plan:
+- The registry check in `open()` uses the manager's own offered classes (locked at mount), not a global registry. That is stricter than planned and closes the residual risk the plan listed: `->blocks([...])` restrictions are now enforced in the modal and on save.
+- Preview defaults moved into the blocks as `BaseBlock::getPreviewDefaults()`, using each block's schema defaults. The old shared table contradicted them (TextBlock `columns` 3 instead of 1, ImageBlock `max_width` 3xl instead of 4xl, CarouselBlock `height` from the hero).
+- `HasCallToActions` no longer applies `BlockFieldConfig::get()` to `ctas` itself; the modal applies configs by name, so it ran twice.
+- The block card's text preview reads marked values (`_t`) in the default locale.
+- `BlockManager::configureBlock($class, fn)` (a per-resource schema modifier closure) is still silently ignored: a closure cannot be a Livewire property. Document it (step 7) and point to `BlockConfigurator::modifySchema()`.
+- Not checked in a browser yet: the mount wiring, the switcher in the real slide-over with v3 data, and the card preview. Step 7's Playwright pass covers them in the PK worktree.
+
+Residual risks to document (step 7): a panel user can put any relative path into block data and later remove it, deleting that file from the `atelier.disk` disk; panel auth only.
+
 ### 5. `atelier:migrate-to-json` (Mon 21)
 Signature: `atelier:migrate-to-json {--dry-run} {--execute} {--block=} {--force} {--verify}`.
 - No flags means dry run. Writing needs `--execute`.
@@ -142,20 +157,20 @@ Signature: `atelier:migrate-to-json {--dry-run} {--execute} {--block=} {--force}
 ### 8. Release (Tue 22 to Wed 23)
 After Truchement 1.0.0 is public: swap path repos for `^1.0`, run `/bpc-package-release` for Atelier 3.0.0 and 2.1.2, and CN 3.0.0 with the guard. Update `~/.claude/backlog.md`.
 
-## Handoff (2026-12-15, end of step 3)
+## Handoff (2026-12-15, end of step 4)
 
-State: steps 0 to 3 are done on `v3`. Next is step 4 (the modal). Atelier PR #18 (2.x) and Sceau PR #13 are merged, Truchement PRs #5 and #6 and CN PRs #12 and #13 are merged. Tags (Atelier 2.1.2, Sceau 2.0.3, Truchement 1.0.0, CN 3.0.0) wait for Stuart, in that dependency order, at step 8.
+State: steps 0 to 4 are done on `v3`. Next is step 5 (`atelier:migrate-to-json`, the retained `Legacy/EavHydrator`, and the EAV read fallback). Atelier PR #18 (2.x) and Sceau PR #13 are merged, Truchement PRs #5 and #6 and CN PRs #12 and #13 are merged. Tags (Atelier 2.1.2, Sceau 2.0.3, Truchement 1.0.0, CN 3.0.0) wait for Stuart, in that dependency order, at step 8.
 
 Environment:
-- Atelier `v3` uses symlinked path repos `../chambre-noir` (pinned 3.0.0), `../truchement` (1.0.0) and, dev only, `../sceau` (2.0.3). Keep those checkouts on `main`. `vendor/bin/pest` (86 tests, SQLite) and `vendor/bin/pint --dirty` run from the repo root.
-- Test fixtures: `tests/Fixtures/Page` (a host model using `HasAtelierBlocks`, table from `tests/Fixtures/migrations`), `PlainBlock`, `OtherBlock`, and `tests/Fixtures/Livewire/PageForm` (a Livewire form with one `BlockManager`, no view rendered). Modal tests in step 4 can follow the same pattern.
+- Atelier `v3` uses symlinked path repos `../chambre-noir` (pinned 3.0.0), `../truchement` (1.0.0) and, dev only, `../sceau` (2.0.3). Keep those checkouts on `main`. `vendor/bin/pest` (115 tests, SQLite) and `vendor/bin/pint --dirty` run from the repo root.
+- Test fixtures: `tests/Fixtures/Page` (host model, table from `tests/Fixtures/migrations`), `PlainBlock`, `OtherBlock`, `LocalisedBlock` (localised fields in a Section, a RetouchMediaUpload, a container-mode repeater; view `fixtures::localised-block`), `Livewire/PageForm` (one BlockManager, no view rendered). The modal is tested directly with `Livewire::test(BlockFormModal::class, [mount params])`.
 - PK worktree: `~/Clients/Sites/paulakoning-atelier-v3`, branch `atelier-v3`, https://paulakoning-atelier-v3.test, DB copy `__paula_koning_atelier_v3__`, Claude admin user (`claude@blackpig.eu` / `password`, copy only). It runs Atelier 2.1.2 from a vendor copy and has uncommitted `composer.json` and `composer.lock` changes (path repos for the local checkouts). Never touch `~/Clients/Sites/paulakoning`. Its dev DB may not match production; Stuart is arranging a production dump for the migration rehearsal.
-- Local branch `spike/truchement` holds the throwaway spike tests. The modal tests (container mode with an upload sibling, the RichEditor walk, `method_exists` skipping forwarded methods) are to be ported into real tests in step 4.
+- The `spike/truchement` branch is fully ported and can be deleted.
 
-Step 4 starting points (read the spike results and the step 1 to 3 progress above first):
-- `src/Livewire/BlockFormModal.php`: `open()` takes the five client-controlled arguments; `save()` dispatches `block-form-saved` with `getState()`. Five `Log::` calls carry block content. `applyConfigurationsToComponents` uses `method_exists` (switch to `is_callable` plus the allowlist).
-- `src/Livewire/LocaleSelector.php`, its view and the `atelier.current_locale` session key go; `<x-truchement::locale-switcher />` replaces them. Then the last `app.locales` and `atelier.default_locale` readers (`translatable-indicator` view) and the `default_locale` config key can go.
-- `BlockManager::findStateError()` already refuses unoffered types on save. The modal's `open()` still needs its own registry check (`BlockManager::getBlockClasses()` is per field; the modal does not know which field opened it beyond `componentStatePath`).
+Step 5 starting points (read the step 1 to 4 progress above first):
+- The EAV read fallback hooks into two places: `AtelierBlock::getFormData()` (admin hydration) and `AtelierBlock::resolveBlock()` (front end). The converter is built once and shared with the command (Stuart confirmed 2026-12-15).
+- `git show c3e017b^:src/Forms/Components/BlockManager.php` has the old `extractBlockAttributes` and `extractRepeaterCollection` for reference, but D4 says to read the EAV `translatable` and `locale` columns, not the schema. `AtelierBlockAttribute::getCastedValue()` decodes values.
+- Output `{"_t": {...}}` for translatable rows, plain values otherwise, collections as lists by `collection_index`.
 
 ## Out of scope for v3
 

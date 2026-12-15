@@ -34,6 +34,16 @@ class HeroBlock extends BaseBlock
         return 'atelier.icons.hero';
     }
 
+    public static function getPreviewDefaults(): array
+    {
+        return [
+            'height' => 'min-h-[600px]',
+            'text_color' => 'text-white',
+            'content_alignment' => 'text-center items-center',
+            'overlay_opacity' => '40',
+        ];
+    }
+
     public static function getSchema(): array
     {
         return [

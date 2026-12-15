@@ -33,6 +33,16 @@ class GalleryBlock extends BaseBlock
         return 'atelier.icons.gallery';
     }
 
+    public static function getPreviewDefaults(): array
+    {
+        return [
+            'columns' => '3',
+            'gap' => 'gap-4',
+            'lightbox' => true,
+            'auto_rows' => false,
+        ];
+    }
+
     public static function getSchema(): array
     {
         return [
